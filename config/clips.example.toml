@@ -1,0 +1,104 @@
+# Stream clips configuration. Copy to /etc/clips/clips.toml (0640 root:clips) and edit.
+# Defaults for every key are in streamclips/config.py. Secrets do NOT go here:
+# the Twitch token lives in /var/lib/clips/secrets/twitch_token.json (0600) and the
+# review-site password in /etc/clips/secrets/web_password (0640 root:clips).
+
+[twitch]
+# Public client ID of the Twitch developer app (not a secret). Public client type,
+# device code flow, scope user:read:chat only.
+client_id = "REPLACE_ME"
+category_name = "Grand Theft Auto VI"
+excluded_category_names = ["Grand Theft Auto V"]
+poll_interval_s = 20
+
+[capture]
+# Measured capacity, not assumed: start at 2 and raise after measurement.
+max_recordings = 3   # each 1080p60 stream is about 8 Mbit/s and 3.7 GB of raw video per hour
+quality = ["1080p60", "1080p", "936p60", "720p60", "best"]
+
+[asr]
+# Pinned local snapshot (no network fetch at load).
+model = "/var/cache/clips/hf/hub/models--mobiuslabsgmbh--faster-whisper-large-v3-turbo/snapshots/0a363e9161cbc7ed1431c9597a8ceaf0c4f78fcf"
+device = "cuda"
+compute_type = "int8_float16"
+
+[render]
+default_layout = "fullwidth_blur"
+
+# Per-channel layout overrides, set after checking real frames, e.g.
+# [render.channels.kaicenat]
+# layout = "gameplay_facecam"
+# facecam = [0.0, 0.0, 0.25, 0.3]   # x, y, w, h as fractions of the source frame
+
+# ishowspeed: facecam box measured on a 1920x1080 frame on 2026-11-19 (x 0-388, y 460-702)
+[render.channels.ishowspeed]
+layout = "gameplay_facecam"
+facecam = [0.003, 0.430, 0.198, 0.216]
+
+# ohnepixel: green-screen cutout bottom-left, no box (measured 2026-11-19); gameplay crop shifted right
+[render.channels.ohnepixel]
+layout = "gameplay_facecam"
+facecam = [0.06, 0.62, 0.30, 0.38]
+game_center_x = 0.62
+
+# kaicenat: facecam box on the left, x 0-390, y 432-650 on 1920x1080, chat overlay below (measured 2026-11-19)
+[render.channels.kaicenat]
+layout = "gameplay_facecam"
+facecam = [0.003, 0.405, 0.197, 0.193]
+
+[budget]
+heavy_concurrency = 1
+per_channel_per_hour = 6
+global_per_hour = 20
+
+[retention]
+raw_quota_gb = 450
+raw_max_age_h = 48
+derived_quota_gb = 220
+
+[review]
+daily_target = 8
+
+[run]
+# Time zone for reports, run windows and the review site (IANA name).
+timezone = "UTC"
+
+[web]
+# The review site uses HTTP Basic auth without TLS. Bind it to a private address
+# (LAN or VPN interface) or keep 127.0.0.1 and put a TLS reverse proxy in front.
+# Never expose it to the internet directly.
+bind = "127.0.0.1"
+port = 8090
+
+# Channels to watch, in priority order. Only verified GTA VI intervals are recorded,
+# and at most capture.max_recordings at once.
+[[channels]]
+login = "ishowspeed"
+display = "ishowspeed"
+[[channels]]
+login = "caseoh_"
+display = "caseoh_"
+[[channels]]
+login = "kaicenat"
+display = "KaiCenat"
+[[channels]]
+login = "quackity"
+display = "Quackity"
+[[channels]]
+login = "ohnepixel"
+display = "ohnePixel"
+[[channels]]
+login = "theburntpeanut"
+display = "TheBurntPeanut"
+[[channels]]
+login = "jynxzi"
+display = "Jynxzi"
+[[channels]]
+login = "ludwig"
+display = "Ludwig"
+[[channels]]
+login = "xqc"
+display = "xQc"
+[[channels]]
+login = "stableronaldo"
+display = "stableronaldo"
