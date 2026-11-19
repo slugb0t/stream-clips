@@ -1,0 +1,16 @@
+[Unit]
+Description=Clips raw-video retention and quota
+
+[Service]
+Type=oneshot
+User=clips
+Group=clips
+EnvironmentFile=/etc/clips/clips.env
+WorkingDirectory=/var/lib/clips
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ReadWritePaths=/var/lib/clips /srv/clips-media /var/cache/clips /var/log/clips
+ProtectHome=yes
+ExecStart=/var/cache/clips/venv/bin/python -m streamclips.cli retention
+Nice=15

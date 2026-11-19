@@ -1,0 +1,24 @@
+[Unit]
+Description=Clips chat: EventSub chat collector and per-channel spike detectors
+After=network-online.target clips-monitor.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=clips
+Group=clips
+EnvironmentFile=/etc/clips/clips.env
+WorkingDirectory=/var/lib/clips
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ReadWritePaths=/var/lib/clips /srv/clips-media /var/cache/clips /var/log/clips
+ProtectHome=yes
+ExecStart=/var/cache/clips/venv/bin/python -m streamclips.cli chat
+Restart=always
+RestartSec=5
+CPUWeight=300
+IOWeight=300
+
+[Install]
+WantedBy=multi-user.target

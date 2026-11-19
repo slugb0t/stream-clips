@@ -1,0 +1,9 @@
+#!/bin/sh
+# Management wrapper: always runs the app as the clips user with the service environment.
+set -a
+. /etc/clips/clips.env
+set +a
+if [ "$(id -u)" = 0 ]; then
+  exec runuser -u clips -- env HOME=/var/lib/clips /var/cache/clips/venv/bin/python -m streamclips.cli "$@"
+fi
+exec /var/cache/clips/venv/bin/python -m streamclips.cli "$@"
