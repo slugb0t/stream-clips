@@ -1,0 +1,211 @@
+"""SQLite state store (WAL, shared by all services)."""
+
+from __future__ import annotations
+
+import contextlib
+import json
+import sqlite3
+import time
+from pathlib import Path
+
+SCHEMA_VERSION = 1
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT, updated_at REAL);
+
+CREATE TABLE IF NOT EXISTS channels (
+  login TEXT PRIMARY KEY,
+  display TEXT,
+  cfg_order INTEGER,
+  enabled INTEGER DEFAULT 1,
+  broadcaster_id TEXT,
+  resolved_name TEXT,
+  resolved_at REAL,
+  resolve_note TEXT,
+  state TEXT DEFAULT 'unresolved',
+  live INTEGER DEFAULT 0,
+  stream_id TEXT,
+  started_at REAL,
+  game_id TEXT,
+  game_name TEXT,
+  title TEXT,
+  viewers INTEGER,
+  meta_fresh_at REAL,
+  desired_capture INTEGER DEFAULT 0,
+  desired_since REAL,
+  eligible_interval_id INTEGER,
+  rec_state TEXT,
+  rec_heartbeat REAL,
+  rec_last_segment REAL,
+  rec_quality TEXT,
+  latency_s REAL,
+  chat_state TEXT,
+  chat_heartbeat REAL,
+  chat_last_msg REAL,
+  updated_at REAL
+);
+
+CREATE TABLE IF NOT EXISTS observations (
+  id INTEGER PRIMARY KEY,
+  login TEXT, t REAL, ok INTEGER, live INTEGER, stream_id TEXT,
+  game_id TEXT, game_name TEXT, title TEXT, viewers INTEGER, err TEXT
+);
+CREATE INDEX IF NOT EXISTS obs_login_t ON observations(login, t);
+
+CREATE TABLE IF NOT EXISTS eligible_intervals (
+  id INTEGER PRIMARY KEY,
+  login TEXT, stream_id TEXT, game_id TEXT,
+  prev_obs REAL, prev_kind TEXT,
+  first_obs REAL, last_obs REAL,
+  next_obs REAL, close_reason TEXT,
+  closed INTEGER DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS ei_login ON eligible_intervals(login, stream_id);
+
+CREATE TABLE IF NOT EXISTS recordings (
+  id INTEGER PRIMARY KEY,
+  login TEXT, stream_id TEXT, quality TEXT, container TEXT,
+  started_at REAL, ended_at REAL, end_reason TEXT,
+  bytes INTEGER DEFAULT 0, segments INTEGER DEFAULT 0, ad_segments INTEGER DEFAULT 0,
+  failed_segments INTEGER DEFAULT 0, first_pdt REAL, last_pdt REAL, latency_median REAL
+);
+
+CREATE TABLE IF NOT EXISTS chunks (
+  id INTEGER PRIMARY KEY,
+  login TEXT, stream_id TEXT, recording_id INTEGER,
+  path TEXT, manifest TEXT, init_len INTEGER DEFAULT 0,
+  pdt_start REAL, pdt_end REAL, bytes INTEGER DEFAULT 0, n_segments INTEGER DEFAULT 0,
+  closed INTEGER DEFAULT 0, deleted INTEGER DEFAULT 0, created_at REAL, deleted_at REAL
+);
+CREATE INDEX IF NOT EXISTS chunks_login_t ON chunks(login, stream_id, pdt_start);
+
+CREATE TABLE IF NOT EXISTS gaps (
+  id INTEGER PRIMARY KEY,
+  login TEXT, stream_id TEXT, kind TEXT, t_start REAL, t_end REAL, reason TEXT
+);
+CREATE INDEX IF NOT EXISTS gaps_login ON gaps(login, kind, t_start);
+
+CREATE TABLE IF NOT EXISTS chat_sessions (
+  id INTEGER PRIMARY KEY,
+  login TEXT, stream_id TEXT, started_at REAL, ended_at REAL, end_reason TEXT,
+  messages INTEGER DEFAULT 0, counted INTEGER DEFAULT 0, path TEXT
+);
+
+CREATE TABLE IF NOT EXISTS candidates (
+  id TEXT PRIMARY KEY,
+  login TEXT, stream_id TEXT, run_id TEXT, created_at REAL, config_hash TEXT, revision TEXT,
+  preset TEXT DEFAULT 'short', parent_id TEXT,
+  chat_onset REAL, chat_peak REAL, chat_end REAL,
+  peak_ratio REAL, peak_capped INTEGER, peak_unique INTEGER,
+  baseline_capped REAL, baseline_unique REAL, n_msgs INTEGER,
+  latency_offset REAL,
+  media_onset REAL, media_peak REAL,
+  src_start REAL, src_end REAL,
+  clamp_start REAL, clamp_end REAL,
+  refined_start REAL, refined_end REAL,
+  eligible_interval_id INTEGER,
+  flags TEXT DEFAULT '[]',
+  status TEXT, status_reason TEXT, priority_class TEXT,
+  dir TEXT, snippet_t0 REAL, snippet_end REAL,
+  extract_s REAL, asr_s REAL, render_s REAL,
+  queued_at REAL, started_proc_at REAL, ready_at REAL,
+  attempts INTEGER DEFAULT 0, error TEXT,
+  daily_sample INTEGER, shadow TEXT
+);
+CREATE INDEX IF NOT EXISTS cand_status ON candidates(status, login);
+CREATE INDEX IF NOT EXISTS cand_created ON candidates(created_at);
+
+CREATE TABLE IF NOT EXISTS reviews (
+  id INTEGER PRIMARY KEY,
+  target_id TEXT, kind TEXT, t REAL, verdict TEXT, reasons TEXT, note TEXT, seconds REAL
+);
+CREATE INDEX IF NOT EXISTS reviews_target ON reviews(target_id);
+
+CREATE TABLE IF NOT EXISTS eval_windows (
+  id TEXT PRIMARY KEY,
+  login TEXT, stream_id TEXT, run_id TEXT, t_start REAL, t_end REAL, created_at REAL,
+  sample_rule TEXT, dir TEXT, status TEXT, daily_sample INTEGER, chat_stats TEXT
+);
+
+CREATE TABLE IF NOT EXISTS resource_samples (
+  t REAL PRIMARY KEY,
+  cpu_usec INTEGER, mem_bytes INTEGER, gpu_util INTEGER, vram_used INTEGER,
+  net_rx INTEGER, net_tx INTEGER, media_used INTEGER, raw_bytes INTEGER, derived_bytes INTEGER,
+  recordings INTEGER, queue_len INTEGER
+);
+
+CREATE TABLE IF NOT EXISTS events (
+  id INTEGER PRIMARY KEY, t REAL, login TEXT, kind TEXT, detail TEXT
+);
+CREATE INDEX IF NOT EXISTS events_t ON events(t);
+
+CREATE TABLE IF NOT EXISTS runs (
+  run_id TEXT PRIMARY KEY, started_at REAL, planned_end REAL, ended_at REAL,
+  config_hash TEXT, revision TEXT, note TEXT
+);
+"""
+
+
+def connect(path: str) -> sqlite3.Connection:
+    Path(path).parent.mkdir(parents=True, exist_ok=True)
+    conn = sqlite3.connect(path, timeout=30, isolation_level=None, check_same_thread=False)
+    conn.row_factory = sqlite3.Row
+    conn.execute("PRAGMA journal_mode=WAL")
+    conn.execute("PRAGMA synchronous=NORMAL")
+    conn.execute("PRAGMA busy_timeout=30000")
+    return conn
+
+
+def init(conn: sqlite3.Connection) -> None:
+    conn.executescript(SCHEMA)
+    conn.execute(f"PRAGMA user_version={SCHEMA_VERSION}")
+
+
+@contextlib.contextmanager
+def tx(conn: sqlite3.Connection):
+    conn.execute("BEGIN IMMEDIATE")
+    try:
+        yield conn
+    except BaseException:
+        conn.execute("ROLLBACK")
+        raise
+    else:
+        conn.execute("COMMIT")
+
+
+def meta_get(conn, key, default=None):
+    row = conn.execute("SELECT value FROM meta WHERE key=?", (key,)).fetchone()
+    if row is None:
+        return default
+    try:
+        return json.loads(row[0])
+    except (TypeError, json.JSONDecodeError):
+        return row[0]
+
+
+def meta_set(conn, key, value) -> None:
+    conn.execute(
+        "INSERT INTO meta(key,value,updated_at) VALUES(?,?,?) "
+        "ON CONFLICT(key) DO UPDATE SET value=excluded.value, updated_at=excluded.updated_at",
+        (key, json.dumps(value), time.time()),
+    )
+
+
+def event(conn, kind: str, login: str | None = None, detail=None) -> None:
+    if detail is not None and not isinstance(detail, str):
+        detail = json.dumps(detail, default=str)
+    conn.execute("INSERT INTO events(t,login,kind,detail) VALUES(?,?,?,?)", (time.time(), login, kind, detail))
+
+
+def active_run(conn, now: float | None = None):
+    now = now or time.time()
+    return conn.execute(
+        "SELECT * FROM runs WHERE started_at<=? AND ended_at IS NULL ORDER BY started_at DESC LIMIT 1", (now,)
+    ).fetchone()
+
+
+def update(conn, table: str, key_col: str, key, **fields) -> None:
+    if not fields:
+        return
+    cols = ", ".join(f"{k}=?" for k in fields)
+    conn.execute(f"UPDATE {table} SET {cols} WHERE {key_col}=?", (*fields.values(), key))

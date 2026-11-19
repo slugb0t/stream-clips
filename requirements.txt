@@ -1,0 +1,10 @@
+# Pinned runtime dependencies (installed into /var/cache/clips/venv).
+# System packages (Debian 13): python3 3.13, ffmpeg 7.1.5 (h264_nvenc, libass), sqlite3, fonts-noto-core.
+# NVIDIA user-space libraries must match the host driver version (container) or come with the driver (bare metal).
+streamlink==8.6.3
+faster-whisper==1.2.1
+ctranslate2==4.9.0
+nvidia-cublas-cu12==12.9.3.13
+websockets==17.4
+nvidia-ml-py==13.615.71
+requests==2.34.2

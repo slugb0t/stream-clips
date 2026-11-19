@@ -1,0 +1,109 @@
+"""Portrait 1080x1920 layouts rendered with FFmpeg (NVENC with libx264 fallback)."""
+
+from __future__ import annotations
+
+import time
+from pathlib import Path
+
+from .media import run_ffmpeg
+
+LAYOUTS = ("fullwidth_blur", "fullwidth_zoom", "center_crop", "gameplay_facecam")
+
+
+def layout_geometry(rcfg: dict) -> dict:
+    """Where the video band sits, so captions and the credit avoid it and platform UI."""
+    w, h = rcfg["width"], rcfg["height"]
+    lay = rcfg.get("layout", rcfg["default_layout"])
+    if lay == "fullwidth_blur":
+        band_h = int(w * 9 / 16) // 2 * 2
+        top = (h - band_h) // 2
+        return {"caption_y": top + band_h + 150, "credit_y": top - 60}
+    if lay == "fullwidth_zoom":
+        band_h = int(w * 1.35 * 9 / 16) // 2 * 2
+        top = (h - band_h) // 2
+        return {"caption_y": top + band_h + 140, "credit_y": top - 55}
+    if lay == "gameplay_facecam":
+        top_h = int(rcfg.get("facecam_height", 640))
+        return {"caption_y": top_h + 170, "credit_y": 40}
+    return {"caption_y": int(h * 0.68), "credit_y": 90}
+
+
+def filter_graph(rcfg: dict, fps: float) -> str:
+    w, h = rcfg["width"], rcfg["height"]
+    lay = rcfg.get("layout", rcfg["default_layout"])
+    pre = f"[0:v]fps={fps:g},setsar=1"
+    if lay == "fullwidth_blur":
+        g = (f"{pre},split=2[a][b];"
+             f"[a]scale={w // 4}:{h // 4}:force_original_aspect_ratio=increase,crop={w // 4}:{h // 4},"
+             f"boxblur=8:2,scale={w}:{h},eq=brightness=-0.12:saturation=0.85[bg];"
+             f"[b]scale={w}:-2[fg];[bg][fg]overlay=0:(H-h)/2[base]")
+    elif lay == "fullwidth_zoom":
+        zw = int(w * 1.35) // 2 * 2
+        g = (f"{pre},split=2[a][b];"
+             f"[a]scale={w // 4}:{h // 4}:force_original_aspect_ratio=increase,crop={w // 4}:{h // 4},"
+             f"boxblur=8:2,scale={w}:{h},eq=brightness=-0.12:saturation=0.85[bg];"
+             f"[b]scale={zw}:-2,crop={w}:ih[fg];[bg][fg]overlay=0:(H-h)/2[base]")
+    elif lay == "gameplay_facecam":
+        fx, fy, fw, fh = rcfg["facecam"]
+        top_h = int(rcfg.get("facecam_height", 640)) // 2 * 2
+        bot_h = h - top_h
+        gx = float(rcfg.get("game_center_x", 0.5))
+        g = (f"{pre},split=2[c][g];"
+             f"[c]crop=iw*{fw}:ih*{fh}:iw*{fx}:ih*{fy},scale={w}:{top_h}:force_original_aspect_ratio=increase,"
+             f"crop={w}:{top_h}[cam];"
+             f"[g]scale=-2:{bot_h},crop={w}:{bot_h}:(iw-{w})*{gx}:0[game];[cam][game]vstack[base]")
+    else:  # center_crop
+        g = f"{pre},scale=-2:{h},crop={w}:{h}[base]"
+    return g
+
+
+def _venc(encoder: str) -> list[str]:
+    if encoder == "h264_nvenc":
+        return ["-c:v", "h264_nvenc", "-preset", "p5", "-tune", "hq", "-rc", "vbr", "-cq", "21", "-b:v", "0",
+                "-maxrate", "14M", "-bufsize", "28M", "-profile:v", "high", "-pix_fmt", "yuv420p"]
+    return ["-c:v", "libx264", "-preset", "veryfast", "-crf", "21", "-profile:v", "high", "-pix_fmt", "yuv420p"]
+
+
+AENC = ["-c:a", "aac", "-b:a", "160k", "-ar", "48000"]
+
+
+def render(snippet: Path, ss: float, dur: float, rcfg: dict, ass_path: Path, out_cap: Path, out_clean: Path,
+           src_fps: float) -> dict:
+    fps = min(float(rcfg["max_fps"]), src_fps or 30.0)
+    graph = filter_graph(rcfg, fps) + f";[base]split=2[clean][ci];[ci]ass=filename={ass_path}[cap]"
+    t0 = time.time()
+    tmp_cap = out_cap.with_suffix(".tmp.mp4")
+    tmp_clean = out_clean.with_suffix(".tmp.mp4")
+    last_err = None
+    for enc in (rcfg["encoder"], rcfg["fallback_encoder"]):
+        try:
+            run_ffmpeg(["-ss", f"{ss:.3f}", "-t", f"{dur:.3f}", "-i", str(snippet), "-filter_complex", graph,
+                        "-map", "[cap]", "-map", "0:a:0?", *_venc(enc), *AENC, "-movflags", "+faststart", str(tmp_cap),
+                        "-map", "[clean]", "-map", "0:a:0?", *_venc(enc), *AENC, "-movflags", "+faststart",
+                        str(tmp_clean)])
+            tmp_cap.replace(out_cap)
+            tmp_clean.replace(out_clean)
+            return {"encoder": enc, "render_s": round(time.time() - t0, 2), "fps": fps}
+        except RuntimeError as exc:
+            last_err = exc
+    raise RuntimeError(f"render failed with all encoders: {last_err}")
+
+
+# JPEG needs full-range YUV. Some streams do not tag their colour range, and ffmpeg 7 then
+# refuses to pick one, so convert explicitly.
+_JPEG_VF = "scale={w}:-2:out_range=pc,format=yuvj420p"
+
+
+def thumbnail(video: Path, at: float, out: Path) -> None:
+    run_ffmpeg(["-ss", f"{at:.2f}", "-i", str(video), "-frames:v", "1", "-vf", _JPEG_VF.format(w=360), "-q:v", "4",
+                str(out)])
+
+
+def extract_audio(snippet: Path, ss: float, dur: float, out_wav: Path) -> None:
+    run_ffmpeg(["-ss", f"{ss:.3f}", "-t", f"{dur:.3f}", "-i", str(snippet), "-vn", "-ac", "1", "-ar", "16000",
+                "-c:a", "pcm_s16le", str(out_wav)])
+
+
+def frame(snippet: Path, at: float, out: Path, width: int = 960) -> None:
+    vf = _JPEG_VF.format(w=width) if str(out).lower().endswith((".jpg", ".jpeg")) else f"scale={width}:-2"
+    run_ffmpeg(["-ss", f"{at:.2f}", "-i", str(snippet), "-frames:v", "1", "-vf", vf, str(out)])
