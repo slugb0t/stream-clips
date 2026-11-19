@@ -1,0 +1,11 @@
+__pycache__/
+*.pyc
+.venv/
+*.db
+*.tgz
+config/clips.toml
+deploy/deploy.env
+*.mp4
+*.jpg
+*.png
+secrets/
