@@ -151,9 +151,18 @@ class RunTest(Case):
             inf = topclips.info(r)
             self.assertTrue(2 <= inf["rank"] <= 10)
             self.assertEqual(inf["ranks"], [2, 10])
+            self.assertEqual(r["game_id"], GTA)  # captions follow the clip's category
         self.assertFalse(topclips.due(self.conn, self.cfg))  # done today
         again = topclips.run(self.conn, self.cfg, self.helix, "rev1", dry_run=True, rng=random.Random(3))
         self.assertFalse({p["title"] for p in again["picked"]} & {topclips.info(r)["title"] for r in rows})
+
+    def test_follows_each_streamers_categories(self):
+        from streamclips import watch
+
+        watch._set_categories(self.conn, self.cfg, "kai", [{"id": GTA, "name": "Grand Theft Auto VI"},
+                                                           {"id": "32982", "name": "Grand Theft Auto V"}])
+        st = topclips.run(self.conn, self.cfg, self.helix, "rev1", dry_run=True, rng=random.Random(3))
+        self.assertEqual(st["moments"], 62)  # kai's GTA V clip counts now; xqc keeps the default
 
     def test_exact_time_from_the_vod(self):
         self.cfg["topclips"].update(rank_from=1, rank_to=100, picks=100, max_per_streamer=100)

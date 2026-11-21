@@ -1,10 +1,12 @@
-"""GTA VI category gating: verified intervals, clamping and slot admission.
+"""Category gating: verified intervals, clamping and slot admission.
 
 Rules:
-- Eligible only when the live stream's category ID equals the verified GTA VI ID.
-- An interval is verified from the first to the last observation that saw GTA VI.
-  Edges produced by a category change are trimmed by a margin, because the content
-  switch and the metadata switch do not happen at the same instant.
+- Eligible only when the live stream's category ID is one of the streamer's categories
+  (watch.py; GTA VI for everyone unless changed on the Streamers page).
+- An interval is verified from the first to the last observation that saw one category.
+  Edges produced by a category change (also from one watched category to another) are
+  trimmed by a margin, because the content switch and the metadata switch do not happen
+  at the same instant.
 - Unknown/stale metadata never extends an interval.
 """
 
@@ -25,24 +27,31 @@ class Observation:
     game_name: str | None = None
 
 
-def classify(obs: Observation, category_id: str | None) -> str:
+def _ids(category_ids) -> set[str]:
+    if not category_ids:
+        return set()
+    return {category_ids} if isinstance(category_ids, str) else set(category_ids)
+
+
+def classify(obs: Observation, category_ids) -> str:
+    """category_ids: the streamer's category id(s), a set or one id."""
     if not obs.ok:
         return "unknown"
     if not obs.live:
         return "offline"
-    if category_id and obs.game_id == category_id:
+    if obs.game_id and obs.game_id in _ids(category_ids):
         return "eligible"
     return "other_category"
 
 
-def apply_observation(conn: sqlite3.Connection, login: str, obs: Observation, category_id: str | None,
+def apply_observation(conn: sqlite3.Connection, login: str, obs: Observation, category_ids,
                       prev_obs_t: float | None, prev_kind: str | None) -> int | None:
     """Open/extend/close the channel's eligible interval. Returns open interval id or None.
 
     prev_obs_t/prev_kind describe the channel's previous successful observation
     ("other_category" on the same stream, "offline", or None).
     """
-    kind = classify(obs, category_id)
+    kind = classify(obs, category_ids)
     if kind == "unknown":
         row = conn.execute("SELECT id FROM eligible_intervals WHERE login=? AND closed=0", (login,)).fetchone()
         return row["id"] if row else None
@@ -50,15 +59,16 @@ def apply_observation(conn: sqlite3.Connection, login: str, obs: Observation, ca
         "SELECT * FROM eligible_intervals WHERE login=? AND closed=0 ORDER BY id DESC LIMIT 1", (login,)
     ).fetchone()
     if kind == "eligible":
-        if open_row and open_row["stream_id"] == obs.stream_id:
+        same_stream = bool(open_row) and open_row["stream_id"] == obs.stream_id
+        if same_stream and (open_row["game_id"] or obs.game_id) == obs.game_id:
             conn.execute("UPDATE eligible_intervals SET last_obs=? WHERE id=?", (obs.t, open_row["id"]))
             return open_row["id"]
-        if open_row:
+        if open_row:  # a new stream, or the same stream switched to another watched category
             conn.execute(
-                "UPDATE eligible_intervals SET closed=1, next_obs=?, close_reason='stream_change' WHERE id=?",
-                (obs.t, open_row["id"]),
+                "UPDATE eligible_intervals SET closed=1, next_obs=?, close_reason=? WHERE id=?",
+                (obs.t, "category_change" if same_stream else "stream_change", open_row["id"]),
             )
-        entry_kind = "category" if prev_kind == "other_category" else "stream_start"
+        entry_kind = "category" if prev_kind == "other_category" or same_stream else "stream_start"
         cur = conn.execute(
             "INSERT INTO eligible_intervals(login,stream_id,game_id,prev_obs,prev_kind,first_obs,last_obs) "
             "VALUES(?,?,?,?,?,?,?)",
@@ -75,7 +85,7 @@ def apply_observation(conn: sqlite3.Connection, login: str, obs: Observation, ca
 
 
 def verified_span(interval, margin_s: float) -> tuple[float, float]:
-    """Return the [start, end] wall-time span that is safely inside GTA VI content."""
+    """Return the [start, end] wall-time span that is safely inside one watched category."""
     start = interval["first_obs"] + (margin_s if interval["prev_kind"] == "category" else 0.0)
     end = interval["last_obs"]
     if interval["closed"] and interval["close_reason"] in ("category_change", "stream_change"):

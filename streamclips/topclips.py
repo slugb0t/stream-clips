@@ -1,8 +1,8 @@
-"""Twitch top clips: once a day, a few of the watched streamers' popular GTA VI clips made into shorts.
+"""Twitch top clips: once a day, a few of the watched streamers' popular clips (in their categories) made into shorts.
 
 clips-topclips.timer runs `clips topclips --if-due` every hour; once a day, after topclips.daily_at
 (local time), it:
-  - fetches every watched streamer's GTA VI Twitch clips of the past window_h hours (Helix Get
+  - fetches every watched streamer's Twitch clips in their categories of the past window_h hours (Helix Get
     Clips, most viewed first); streamers set to Never on the Streamers page are skipped
   - counts clips of the same moment (several viewers clipping it) as one moment, shown by its
     most viewed clip
@@ -28,7 +28,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
-from . import db
+from . import db, watch
 from .config import behaviour_hash
 
 log = logging.getLogger("clips.topclips")
@@ -190,20 +190,21 @@ def make_candidate(conn, cfg, m: dict, stats: dict, rev: str, now: float) -> str
     conn.execute(
         "INSERT OR IGNORE INTO candidates(id,login,stream_id,run_id,created_at,config_hash,revision,preset,media_onset,"
         "media_peak,src_start,src_end,clamp_start,clamp_end,snippet_t0,snippet_end,flags,status,status_reason,"
-        "priority_class,queued_at,dir,source,source_ref,source_info) "
-        "VALUES(?,?,NULL,NULL,?,?,?,'short',?,?,?,?,?,?,?,?,'[]','queued','twitch_top','top_clip',?,?,?,?,?)",
+        "priority_class,queued_at,dir,source,source_ref,source_info,game_id) "
+        "VALUES(?,?,NULL,NULL,?,?,?,'short',?,?,?,?,?,?,?,?,'[]','queued','twitch_top','top_clip',?,?,?,?,?,?)",
         (cid, c["login"], now, behaviour_hash(cfg), rev, start + dur / 2, start + dur * 0.6, start, end, start, end,
-         start, end, now, str(cdir), SOURCE, c["id"], json.dumps(info, ensure_ascii=False)))
+         start, end, now, str(cdir), SOURCE, c["id"], json.dumps(info, ensure_ascii=False), c.get("game_id")))
     db.event(conn, "top_clip", c["login"], {"id": cid, "clip": c["id"], "views": c["view_count"], "rank": m["rank"]})
     return cid
 
 
 def gather(conn, cfg, helix, now: float) -> list[dict]:
-    """Every watched streamer's GTA VI clips of the window, with broadcast times."""
+    """Every watched streamer's clips of the window in their categories, with broadcast times."""
     tc = cfg["topclips"]
     cat = (db.meta_get(conn, "category") or {}).get("id")
     if not cat:
-        raise RuntimeError("GTA VI category not resolved yet (clips-monitor sets it)")
+        raise RuntimeError("default category not resolved yet (clips-monitor sets it)")
+    cats = watch.ids_by_login(conn)
     never = {r["login"] for r in conn.execute("SELECT login FROM channel_prefs WHERE mode='never'")}
     since = now - float(tc["window_h"]) * 3600
     clips = []
@@ -212,7 +213,7 @@ def gather(conn, cfg, helix, now: float) -> list[dict]:
         if ch["login"] in never:
             continue
         for c in fetch(helix, ch["broadcaster_id"], since, now, int(tc["fetch_max"])):
-            if c.get("game_id") == cat:
+            if c.get("game_id") in (cats.get(ch["login"]) or {cat}):
                 clips.append({**c, "login": ch["login"]})
     starts = video_starts(helix, [c.get("video_id") for c in clips if c.get("vod_offset") is not None])
     for c in clips:

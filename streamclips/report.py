@@ -18,7 +18,10 @@ DEFINITIONS = {
     "trigger_to_ready_s": "ready_at - created_at (candidate row written when the chat event closed)",
     "source_end_to_ready_s": "ready_at - (refined clip end in Twitch PDT + measured playlist delivery latency): "
                              "time from the last clip second reaching the recorder to the finished clip",
-    "eligible_s": "verified GTA VI spans (first..last GTA VI observation, edge margins applied) inside the period",
+    "eligible_s": "verified spans in the streamer's categories (first..last observation in one category, edge "
+                  "margins applied) inside the period",
+    "live_gta6_category_s": "live time in one of the streamer's categories (GTA VI for everyone until categories "
+                            "per streamer, 2026-11-21; the key keeps its name so reports compare)",
     "observed_live_s": "time between consecutive successful polls (<= 2.5x poll interval apart) where the channel was live",
     "recorded_media_s": "duration of recorded HLS segments (PDT based) inside the period",
     "accepted": "reviews with verdict accept (latest review per candidate, given on the Review page or, from "
@@ -40,6 +43,9 @@ def _overlap(a0, a1, b0, b1) -> float:
 
 
 def availability(conn, cfg: Config, t0: float, t1: float, cat_id: str | None) -> dict:
+    from . import watch
+
+    cats = watch.ids_by_login(conn)
     poll = float(cfg["twitch"]["poll_interval_s"])
     margin = float(cfg["twitch"]["boundary_margin_s"])
     out: dict[str, dict] = {}
@@ -57,7 +63,7 @@ def availability(conn, cfg: Config, t0: float, t1: float, cat_id: str | None) ->
             if prev is not None and prev["live"] and o["t"] - prev["t"] <= 2.5 * poll:
                 dt = _overlap(prev["t"], o["t"], t0, t1)
                 d["observed_live_s"] += dt
-                if cat_id and prev["game_id"] == cat_id:
+                if prev["game_id"] and prev["game_id"] in (cats.get(login) or {cat_id}):
                     d["live_gta6_category_s"] += dt
                 else:
                     d["live_other_category_s"] += dt
@@ -279,7 +285,7 @@ def to_markdown(rep: dict, tz: ZoneInfo) -> str:
     hl = rep["health_at_generation"]
     L += ["## Health", "OK" if hl["ok"] else "Problems:", *[f"- {p}" for p in hl["problems"]], ""]
     L += ["## Availability per channel", "",
-          "| Channel | Live (obs) | GTA VI category | Eligible | Recorded eligible | Not recorded | Media gaps | Chat gaps | Failed starts | Errors |",
+          "| Channel | Live (obs) | In their category | Eligible | Recorded eligible | Not recorded | Media gaps | Chat gaps | Failed starts | Errors |",
           "|---|---|---|---|---|---|---|---|---|---|"]
     for login, d in rep["availability"].items():
         gaps = ", ".join(f"{k} {v['count']}x/{v['seconds']:.0f}s" for k, v in d["media_gaps"].items()) or "-"
