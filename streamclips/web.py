@@ -84,6 +84,17 @@ class App:
             self.password = None
         db.init(self.conn())  # new columns and tables, if this service starts first after an upgrade
 
+    def helix(self):
+        """The Twitch API for the Streamers page (account check, category search). clips-monitor
+        keeps the token fresh; this process only reads it."""
+        if getattr(self, "_helix", None) is None:
+            from .twitch import Helix, TokenProvider
+
+            tw = self.cfg["twitch"]
+            self._helix = Helix(TokenProvider(tw["client_id"], self.cfg["paths"]["token_file"], owner=False),
+                                float(tw["helix_timeout_s"]))
+        return self._helix
+
     def conn(self):
         c = getattr(self._local, "conn", None)
         if c is None:
@@ -587,7 +598,7 @@ class Handler(BaseHTTPRequestHandler):
         items = "".join(f"<tr><td><a href='/e/{urllib.parse.quote(e['id'])}'>{html.escape(e['login'])}</a></td>"
                         f"<td>{a.ts(e['t_start'])}</td><td>{rated.get(e['id'], '<span class=warn>unrated</span>')}</td></tr>"
                         for e in rows)
-        body = ("<h1>Miss check</h1><p>Random 60 s windows from recorded GTA VI time with no chat spike nearby. "
+        body = ("<h1>Miss check</h1><p>Random 60 s windows from recorded time with no chat spike nearby. "
                 "Mark any that contain a moment worth clipping: that measures what the detector misses.</p>"
                 f"<div class=wrap><table><tr><th>Channel</th><th>Start ({html.escape(a.cfg['run']['timezone'])})</th><th>Rating</th></tr>{items}</table></div>")
         return page("Miss check", body, "/eval")

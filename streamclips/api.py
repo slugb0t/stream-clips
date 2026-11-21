@@ -15,7 +15,7 @@ import urllib.parse
 from datetime import datetime
 from pathlib import Path
 
-from . import control, db, eligibility, instagram, layout, postdesk, posts, streamerdesk, taste, topclips
+from . import control, db, eligibility, instagram, layout, postdesk, posts, streamerdesk, taste, topclips, watch
 
 SOURCE = "dorian"  # who acts through the app: the owner, as the classic forms record it
 LIST_KEYS = postdesk.FILTER_KEYS  # status, channel, sort
@@ -207,9 +207,9 @@ def today(app) -> dict:
                         "status_label": postdesk.STATUS_LABEL.get(r["status"], r["status"]), "thumb": f["thumb"],
                         "caption": r["caption"] or "", "done": "done" in _jl(r["posted"], {})})
     st = status_json(app, conn)
-    recording = [{"login": ch["login"], "state": ch["state"], "label": streamerdesk.STATE_LABEL.get(ch["state"], ch["state"]),
+    recording = [{"login": ch["login"], "state": ch["state"], "label": streamerdesk.state_label(ch["state"], ch.get("game")),
                   "viewers": ch["viewers"]} for ch in st["channels"] if ch["desired"]]
-    live = [{"login": ch["login"], "state": ch["state"], "label": streamerdesk.STATE_LABEL.get(ch["state"], ch["state"]),
+    live = [{"login": ch["login"], "state": ch["state"], "label": streamerdesk.state_label(ch["state"], ch.get("game")),
              "viewers": ch["viewers"]} for ch in st["channels"] if ch["state"] in ("waiting_capacity", "eligible")]
     since = time.time() - 86400
     made = conn.execute("SELECT COUNT(*) FROM candidates WHERE status='ready' AND preset='short' AND created_at>?",
@@ -285,6 +285,8 @@ def streamers(app) -> dict:
         "SELECT login, COUNT(*) FROM candidates WHERE status='ready' AND preset='short' AND created_at>? GROUP BY login",
         (now - 86400,))}
     recording = [r["login"] for r in rows if r["desired_capture"]]
+    cats = watch.categories_by_login(conn)
+    default = watch.default_category(conn)
     meas = layout.latest(conn)
     asked = {r["login"]: r["reason"] for r in conn.execute("SELECT login, reason FROM layout_requests")}
     base = int(cfg["budget"]["per_channel_per_hour"])
@@ -302,7 +304,7 @@ def streamers(app) -> dict:
         frame = app.media_url(Path(m["frame"])) if m and m.get("frame") and Path(m["frame"]).exists() else None
         out.append({
             "login": login, "name": r["resolved_name"] or r["display"] or login, "state": state,
-            "state_label": streamerdesk.STATE_LABEL.get(state, state),
+            "state_label": streamerdesk.state_label(state, r["game_name"] if r["live"] else None),
             "tone": "on" if state in ("recording", "starting") else "wait" if state == "waiting_capacity" else "",
             "live": bool(r["live"]), "viewers": r["viewers"] or 0, "title": (r["title"] or "") if r["live"] else "",
             "mode": p.get("mode") or "auto", "picked": picked, "skipped": skipped,
@@ -312,6 +314,8 @@ def streamers(app) -> dict:
                                f"{'' if t['factor'] >= floor else ', no extra clips when the GPU is idle'}"
                                f"{', more recording time' if t['factor'] > 1 else ', less recording time' if t['factor'] < 1 else ''}")},
             "cam": streamerdesk.cam_text(cfg, login, m, now), "frame": frame, "asked": asked.get(login),
+            "categories": cats.get(login) or ([dict(default, short=default["name"], tag="")] if default else []),
+            "added": {"at": r["added_at"], "by": r["added_by"] or ""},
             "actions": {"swap": [o for o in recording if o != login] if state == "waiting_capacity" else [],
                         "skip": state in ("recording", "starting"), "clear": picked or skipped,
                         "measure": state in ("recording", "starting")},
@@ -321,7 +325,11 @@ def streamers(app) -> dict:
     def top(counter) -> list[dict]:
         return [{"key": k, "label": taste.TAG_LABEL.get(k, k), "n": n} for k, n in counter.most_common(6)]
 
+    removing = [{"login": r["login"], "name": r["resolved_name"] or r["display"] or r["login"], "since": r["removed_at"],
+                 "time": app.ts(r["removed_at"], "%H:%M")} for r in watch.pending_removals(conn)]
     return {"streamers": out, "slots": int(cfg["capture"]["max_recordings"]), "used": len(recording),
+            "removing": removing, "max_streamers": watch.MAX_STREAMERS, "default_category": default,
+            "categories": watch.all_categories(conn),
             "poll_s": int(cfg["twitch"]["poll_interval_s"]),
             "modes": [{"key": k, "label": v} for k, v in control.MODES],
             "learned": {"n_good": s["n_good"], "n_bad": s["n_bad"], "good": top(s["good"]), "bad": top(s["bad"])}}
@@ -329,6 +337,48 @@ def streamers(app) -> dict:
 
 def streamer_action(app, body: dict) -> tuple[int, dict]:
     ok, msg = streamerdesk.handle(app, body, str(body.get("source") or SOURCE)[:40])
+    return (200 if ok else 400), {"ok": ok, "message": msg}
+
+
+def twitch_user(app, q: dict) -> tuple[int, dict]:
+    """Check a Twitch account before adding it (Add streamer on the Streamers page)."""
+    try:
+        return 200, watch.lookup(app.conn(), app.helix(), _q(q, "login"))
+    except Exception as exc:  # Twitch unreachable, token missing
+        return 502, {"ok": False, "error": f"Twitch check failed ({type(exc).__name__}); try again in a minute"}
+
+
+def twitch_categories(app, q: dict) -> tuple[int, dict]:
+    """Twitch category search for the category picker: an exact name first, then Twitch's matches."""
+    text = " ".join(_q(q, "q").split())[:60]
+    if len(text) < 2:
+        return 200, {"categories": []}
+    try:
+        h = app.helix()
+        found = h.games_by_name([text]) + h.search_categories(text)
+    except Exception as exc:
+        return 502, {"error": f"Twitch search failed ({type(exc).__name__}); try again in a minute"}
+    seen, out = set(), []
+    for g in found:
+        if g.get("id") and g["id"] not in seen:
+            seen.add(g["id"])
+            out.append({"id": g["id"], "name": g.get("name") or ""})
+    return 200, {"categories": out[:10]}
+
+
+def removal_preview(app, login: str) -> dict | None:
+    st = watch.removal_preview(app.conn(), app.cfg, login)
+    if st is None:
+        return None
+    return {"login": st["login"], "clips": st["clips"], "posts": st["posts"], "posted": st["posted"],
+            "rendering": st["in_progress"], "gb": st["gb"]}
+
+
+def category_edit(app, cid: str, body: dict) -> tuple[int, dict]:
+    short = body.get("short")
+    tag = body.get("tag")
+    ok, msg = watch.edit_category(app.conn(), cid, None if short is None else str(short),
+                                  None if tag is None else str(tag), str(body.get("source") or SOURCE)[:40])
     return (200 if ok else 400), {"ok": ok, "message": msg}
 
 
@@ -344,7 +394,7 @@ def status(app) -> dict:
     st["run_days"] = app.cfg["run"]["days"]
     st["timezone"] = app.cfg["run"]["timezone"]
     for ch in st["channels"]:
-        ch["label"] = streamerdesk.STATE_LABEL.get(ch["state"], ch["state"])
+        ch["label"] = streamerdesk.state_label(ch["state"], ch.get("game"))
     return st
 
 
@@ -557,6 +607,13 @@ def route(app, method: str, path: str, q: dict, body: dict | None = None) -> tup
             return 200, queue(app)
         if head == "streamers" and not rest:
             return 200, streamers(app)
+        if head == "streamers" and len(rest) == 2 and rest[1] == "removal":
+            got = removal_preview(app, rest[0])
+            return (200, got) if got else (404, {"error": "not found"})
+        if head == "twitch" and rest == ["user"]:
+            return twitch_user(app, q)
+        if head == "twitch" and rest == ["categories"]:
+            return twitch_categories(app, q)
         if head == "review" and not rest:
             return 200, review(app, q)
         if head == "candidates" and len(rest) == 1:
@@ -576,6 +633,8 @@ def route(app, method: str, path: str, q: dict, body: dict | None = None) -> tup
             return queue_done(app, body)
         if head == "streamers" and not rest:
             return streamer_action(app, body)
+        if head == "categories" and len(rest) == 1:
+            return category_edit(app, rest[0], body)
         if head == "candidates" and len(rest) == 2 and rest[1] == "review":
             return candidate_review(app, rest[0], body)
         if head == "candidates" and len(rest) == 2 and rest[1] == "story":

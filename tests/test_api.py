@@ -108,6 +108,59 @@ class ApiTest(unittest.TestCase):
         self.assertEqual(self.get("/api/streamers")[1]["streamers"][0]["mode"], "favorite")
         self.assertEqual(self.post("/api/streamers", {"action": "mode", "login": "kai", "mode": "sometimes"})[0], 400)
 
+    def test_watch_list(self):
+        from streamclips import db, watch
+
+        names = {"100": "Grand Theft Auto VI", "200": "Minecraft"}
+
+        class Helix:  # what the Twitch API answers
+            def users(self, logins):
+                return [{"id": "9", "login": "newbie", "display_name": "NewBie"}] if logins == ["newbie"] else []
+
+            def channels(self, ids):
+                return [{"broadcaster_id": i, "game_id": "200", "game_name": "Minecraft"} for i in ids]
+
+            def streams(self, ids):
+                return []
+
+            def games_by_id(self, ids):
+                return [{"id": i, "name": names[i]} for i in ids if i in names]
+
+            def games_by_name(self, wanted):
+                return [{"id": "200", "name": "Minecraft"}] if wanted == ["Minecraft"] else []
+
+            def search_categories(self, q, first=10):
+                return [{"id": "201", "name": "Minecraft Dungeons"}, {"id": "200", "name": "Minecraft"}]
+
+        self.app._helix = Helix()
+        db.meta_set(self.conn, "category", {"id": "100", "name": "Grand Theft Auto VI"})
+        watch.seed_categories(self.conn, self.app.cfg)
+        code, got = self.get("/api/twitch/user", login="twitch.tv/NewBie")
+        self.assertEqual((code, got["ok"], got["login"], got["last_category"]["name"]), (200, True, "newbie", "Minecraft"))
+        code, got = self.get("/api/twitch/user", login="ghost")
+        self.assertEqual((code, got["ok"], got["error"]), (200, False, "No Twitch account named ghost"))
+        code, got = self.get("/api/twitch/categories", q="Minecraft")
+        self.assertEqual([c["id"] for c in got["categories"]], ["200", "201"])  # the exact name first
+        self.assertEqual(self.get("/api/twitch/categories", q="m")[1], {"categories": []})
+        code, got = self.post("/api/streamers", {"action": "add", "login": "newbie",
+                                                 "categories": [{"id": "200"}, {"id": "100"}]})
+        self.assertEqual((code, got["ok"]), (200, True), got)
+        st = self.get("/api/streamers")[1]
+        row = next(s for s in st["streamers"] if s["login"] == "newbie")
+        self.assertEqual([c["name"] for c in row["categories"]], ["Minecraft", "Grand Theft Auto VI"])
+        self.assertEqual(st["default_category"]["id"], "100")
+        self.assertEqual({c["id"]: c["streamers"] for c in st["categories"]}, {"100": ["kai", "newbie"], "200": ["newbie"]})
+        self.assertEqual(self.post("/api/categories/200", {"tag": "#MC"})[0], 200)
+        self.assertEqual(self.post("/api/categories/999", {"tag": "#MC"})[0], 400)
+        code, prev = self.get("/api/streamers/kai/removal")
+        self.assertEqual((code, prev["clips"], prev["posts"], prev["rendering"]), (200, 3, 3, 0))
+        self.assertEqual(self.post("/api/streamers", {"action": "remove", "login": "kai"})[0], 200)
+        st = self.get("/api/streamers")[1]
+        self.assertEqual([s["login"] for s in st["streamers"]], ["newbie"])
+        self.assertEqual([r["login"] for r in st["removing"]], ["kai"])
+        self.assertEqual(self.get("/api/streamers/kai/removal")[0], 404)
+        self.assertEqual(self.get("/api/posts")[1]["items"][0]["login"], "speed")  # kai's drafts left at once
+
     def test_pilot_and_miss_check_ratings(self):
         code, out = self.post("/api/candidates/c3/review", {"verdict": "accept", "tags": ["funny"], "note": "lol",
                                                             "opened_at": time.time() - 5})
