@@ -5,6 +5,7 @@ from __future__ import annotations
 import time
 from pathlib import Path
 
+from .caption_style import FONT_DIR
 from .media import run_ffmpeg
 
 LAYOUTS = ("fullwidth_blur", "fullwidth_zoom", "center_crop", "gameplay_facecam")
@@ -17,15 +18,16 @@ def layout_geometry(rcfg: dict) -> dict:
     if lay == "fullwidth_blur":
         band_h = int(w * 9 / 16) // 2 * 2
         top = (h - band_h) // 2
-        return {"caption_y": top + band_h + 150, "credit_y": top - 60}
+        return {"caption_y": top + band_h + 150, "credit_y": top - 60, "badge_y": top - 64}
     if lay == "fullwidth_zoom":
         band_h = int(w * 1.35 * 9 / 16) // 2 * 2
         top = (h - band_h) // 2
-        return {"caption_y": top + band_h + 140, "credit_y": top - 55}
+        return {"caption_y": top + band_h + 140, "credit_y": top - 55, "badge_y": top - 60}
     if lay == "gameplay_facecam":
         top_h = int(rcfg.get("facecam_height", 640))
-        return {"caption_y": top_h + 170, "credit_y": 40}
-    return {"caption_y": int(h * 0.68), "credit_y": 90}
+        # New captions sit lower, leaving room for the name badge on the facecam/gameplay seam.
+        return {"caption_y": top_h + 170, "credit_y": 40, "badge_y": top_h, "styled_caption_y": top_h + 270}
+    return {"caption_y": int(h * 0.68), "credit_y": 90, "badge_y": 230}
 
 
 def filter_graph(rcfg: dict, fps: float) -> str:
@@ -70,7 +72,7 @@ AENC = ["-c:a", "aac", "-b:a", "160k", "-ar", "48000"]
 def render(snippet: Path, ss: float, dur: float, rcfg: dict, ass_path: Path, out_cap: Path, out_clean: Path,
            src_fps: float) -> dict:
     fps = min(float(rcfg["max_fps"]), src_fps or 30.0)
-    graph = filter_graph(rcfg, fps) + f";[base]split=2[clean][ci];[ci]ass=filename={ass_path}[cap]"
+    graph = filter_graph(rcfg, fps) + f";[base]split=2[clean][ci];[ci]ass=filename={ass_path}:fontsdir={FONT_DIR}[cap]"
     t0 = time.time()
     tmp_cap = out_cap.with_suffix(".tmp.mp4")
     tmp_clean = out_clean.with_suffix(".tmp.mp4")

@@ -1,5 +1,6 @@
 # Pinned runtime dependencies (installed into /var/cache/clips/venv).
-# System packages (Debian 13): python3 3.13, ffmpeg 7.1.5 (h264_nvenc, libass), sqlite3, fonts-noto-core.
+# System packages (Debian 13): python3 3.13, ffmpeg 7.1.5 (h264_nvenc, libass), sqlite3, fonts-noto-core,
+# libegl1 and libgles2 (MediaPipe loads them even for CPU inference).
 # NVIDIA user-space libraries must match the host driver version (container) or come with the driver (bare metal).
 streamlink==8.6.3
 faster-whisper==1.2.1
@@ -8,3 +9,7 @@ nvidia-cublas-cu12==12.9.3.13
 websockets==17.4
 nvidia-ml-py==13.615.71
 requests==2.34.2
+# Captions: word measurement, game-subtitle OCR and facecam lip tracking (speaker.py).
+pillow==13.0.0
+rapidocr-onnxruntime==1.2.3
+mediapipe==1.2.3
