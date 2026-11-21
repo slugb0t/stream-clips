@@ -6,6 +6,7 @@ hundred KB per clip), so pages, history and the taste signal keep working. Delet
   - Done on the post desk (posted by hand): the videos, right away
   - posted by the app (Instagram) or marked "Posted on ...": after cleanup.posted_after_h
   - rejected: after cleanup.rejected_after_h (time to change your mind)
+  - drafts held back from the day's shortlist: after cleanup.held_after_h
   - never approved (drafts, no draft, deferred, failed): after cleanup.unreviewed_after_h
   - the source snippet and the re-render backup (portrait.prev.mp4), which are only needed to
     render again: after cleanup.source_after_h, unless a story version is being rendered
@@ -43,7 +44,7 @@ def plan(c: dict, now: float, ccfg: dict, protected: bool = False, child_busy: b
     """What to delete for one clip now: (file names in its folder, reason). The reason is set
     only for a full clean-up (videos gone), which marks the clip as cleaned up.
     `c` has the candidate's status, preset, ready_at, created_at and the post's p_status,
-    p_status_at, p_posted."""
+    p_status_at, p_posted; `held` is True for a draft left off the day's shortlist."""
     if c["status"] in IN_FLIGHT or protected:
         return [], None
     h = 3600.0
@@ -71,8 +72,10 @@ def plan(c: dict, now: float, ccfg: dict, protected: bool = False, child_busy: b
     elif ps in ("drafting", "regen"):
         return [], None
     elif ps not in ("approved", "auto_picked"):
-        if now - born >= float(ccfg["unreviewed_after_h"]) * h:
-            return full, "unreviewed"
+        held = bool(c.get("held")) and ps == "draft"
+        after = float(ccfg.get("held_after_h", ccfg["unreviewed_after_h"]) if held else ccfg["unreviewed_after_h"])
+        if now - born >= after * h:
+            return full, "held_back" if held else "unreviewed"
     if now - born >= float(ccfg["source_after_h"]) * h:
         return source, None
     return [], None
@@ -140,6 +143,12 @@ def _rows(conn, where: str = "", args: tuple = ()) -> list[dict]:
         f"WHERE c.purged_at IS NULL AND c.dir IS NOT NULL {where}", args)]
 
 
+def _shortlist_ids(conn) -> set[str] | None:
+    """The clips on the daily shortlist (posts.refresh_shortlist), or None when it is off."""
+    sl = db.meta_get(conn, "posts_shortlist")
+    return set(sl["ids"]) if isinstance(sl, dict) and isinstance(sl.get("ids"), list) else None
+
+
 def run(conn, cfg, dry_run: bool = False, now: float | None = None) -> dict:
     """Apply the policy to every clip. Returns counts and bytes (would be) freed."""
     ccfg = cfg["cleanup"]
@@ -150,7 +159,9 @@ def run(conn, cfg, dry_run: bool = False, now: float | None = None) -> dict:
         f"SELECT parent_id FROM candidates WHERE parent_id IS NOT NULL AND status IN ({','.join('?' * len(IN_FLIGHT))})",
         IN_FLIGHT)}
     stats: dict = {"bytes": 0, "clips": 0, "source_only": 0, "protected": len(protected), "by_reason": {}}
+    on_list = _shortlist_ids(conn)
     for c in _rows(conn):
+        c["held"] = on_list is not None and c["id"] not in on_list
         d = Path(c["dir"])
         if not _inside(root, d):
             continue

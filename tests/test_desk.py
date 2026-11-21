@@ -131,8 +131,12 @@ class CleanupTest(unittest.TestCase):
         src = ["snippet.mp4", "portrait.prev.mp4"]
         plan = cleanup.plan
         self.assertEqual(plan(self.c(p_status="posted", p_status_at=10, p_posted='{"done": {}}'), 11, self.CC), (full, "done"))
-        self.assertEqual(plan(self.c(p_status="rejected", p_status_at=0), 23 * H, self.CC), ([], None))
-        self.assertEqual(plan(self.c(p_status="rejected", p_status_at=0), 25 * H, self.CC), (full, "rejected"))
+        self.assertEqual(plan(self.c(p_status="rejected", p_status_at=0), 0.9 * H, self.CC), ([], None))
+        self.assertEqual(plan(self.c(p_status="rejected", p_status_at=0), 1.1 * H, self.CC), (full, "rejected"))
+        self.assertEqual(plan(self.c(p_status="draft", held=True), 23 * H, self.CC), ([], None))
+        self.assertEqual(plan(self.c(p_status="draft", held=True), 25 * H, self.CC), (full, "held_back"))
+        self.assertEqual(plan(self.c(p_status="approved", held=True), 500 * H, self.CC), (src, None))
+        self.assertEqual(plan(self.c(p_status="draft", held=True), 900 * H, self.CC, protected=True), ([], None))
         self.assertEqual(plan(self.c(p_status="approved"), 500 * H, self.CC), (src, None))  # video kept until Done
         self.assertEqual(plan(self.c(p_status="draft"), 30 * H, self.CC), (src, None))
         self.assertEqual(plan(self.c(p_status="draft"), 73 * H, self.CC), (full, "unreviewed"))
@@ -176,6 +180,32 @@ class CleanupTest(unittest.TestCase):
             row = conn.execute("SELECT purged_at, purge_note FROM candidates WHERE id='old'").fetchone()
             self.assertEqual(row["purge_note"], "unreviewed")
             self.assertEqual(cleanup.run(conn, cfg)["clips"], 0)  # nothing twice
+            conn.close()
+
+    def test_held_back_drafts_go_after_a_day(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            cfg = config.load("/nonexistent.toml")
+            cfg["paths"].update(state_db=str(root / "state.db"), media_root=str(root / "media"))
+            conn = db.connect(cfg["paths"]["state_db"])
+            db.init(conn)
+            now = time.time()
+            dirs = {}
+            for cid in ("on_list", "held"):
+                d = root / "media" / "candidates" / "d" / cid
+                d.mkdir(parents=True)
+                for n in ("portrait.mp4", "portrait_clean.mp4", "snippet.mp4", "thumb.jpg"):
+                    (d / n).write_bytes(b"x" * 1000)
+                dirs[cid] = d
+                conn.execute("INSERT INTO candidates(id,login,status,preset,dir,ready_at,created_at) "
+                             "VALUES(?,'kai','ready','short',?,?,?)", (cid, str(d), now - 30 * H, now - 30 * H))
+                conn.execute("INSERT INTO posts(candidate_id,login,status,score) VALUES(?,'kai','draft',5)", (cid,))
+            self.assertEqual(cleanup.run(conn, cfg, dry_run=True)["clips"], 0)  # shortlist off: every draft waits 72 h
+            db.meta_set(conn, "posts_shortlist", {"ids": ["on_list"], "per_day": 15})
+            self.assertEqual(cleanup.run(conn, cfg)["by_reason"], {"held_back": 1})
+            self.assertEqual(sorted(p.name for p in dirs["held"].iterdir()), ["thumb.jpg"])
+            self.assertEqual(sorted(p.name for p in dirs["on_list"].iterdir()),
+                             ["portrait.mp4", "portrait_clean.mp4", "thumb.jpg"])  # only the source went
             conn.close()
 
 

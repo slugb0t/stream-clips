@@ -244,8 +244,9 @@ from outside. Without a `webui/` folder (a Python-only checkout) `/` shows the c
   while they record.
 - **Clean-up** (`cleanup.*`, with retention every 10 minutes) deletes video files only; the
   thumbnail, captions, transcript, chat excerpt and post text stay. Done: at once. Posted by
-  the app: after `posted_after_h`. Rejected: after `rejected_after_h`. Never approved: after
-  `unreviewed_after_h`. The source snippet and re-render backup: after `source_after_h`.
+  the app: after `posted_after_h`. Rejected: after `rejected_after_h` (1 h; learning uses the
+  tags, notes and transcript, which stay). Held back from the day's shortlist: after
+  `held_after_h` (24 h). Never approved: after `unreviewed_after_h`. The source snippet and re-render backup: after `source_after_h`.
   Approved and auto-picked clips keep their videos until Done. A run's daily review set and
   clips rated on Pilot review keep everything until the run ends plus
   `keep_review_set_days`. Webcam measurement frames go after `layout.keep_days`, except
