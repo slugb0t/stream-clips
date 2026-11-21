@@ -26,7 +26,7 @@ STATE_LABEL = {
 CSS = """
 .srow{padding:12px 0;border-bottom:1px solid var(--line)}.srow .top{display:flex;gap:8px;align-items:baseline;flex-wrap:wrap}
 .srow form{display:inline-flex;gap:6px;flex-wrap:wrap;margin:6px 6px 0 0}.srow .t{color:var(--mut);font-size:13px}
-.srow select{font:inherit;padding:6px;border-radius:8px;border:1px solid var(--line);background:var(--card);color:var(--fg)}
+.srow select{font:inherit;font-size:16px;padding:6px;border-radius:8px;border:1px solid var(--line);background:var(--card);color:var(--fg)}
 .on{color:var(--ok);font-weight:600}.wait{color:var(--warn);font-weight:600}
 """
 

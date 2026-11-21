@@ -32,7 +32,7 @@ PLATFORMS = (("tiktok", "TikTok"), ("instagram", "Instagram"))
 CSS = """
 .chips{display:flex;gap:6px;flex-wrap:wrap;margin:8px 0}.chips a,.chips span{padding:4px 10px;border-radius:14px;border:1px solid var(--line);
 color:var(--fg);text-decoration:none;font-size:13px}.chips a.on{border-color:var(--acc);color:var(--acc)}
-select,input[type=text],input[type=url],input[type=number]{font:inherit;padding:8px;border-radius:8px;border:1px solid var(--line);background:var(--card);color:var(--fg);max-width:100%}
+select,input[type=text],input[type=url],input[type=number]{font:inherit;font-size:16px;padding:8px;border-radius:8px;border:1px solid var(--line);background:var(--card);color:var(--fg);max-width:100%}
 .pgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:10px}
 .pcard{background:var(--card);border:1px solid var(--line);border-radius:12px;overflow:hidden}.pcard a{color:inherit;text-decoration:none}
 .pcard .th{position:relative}.pcard img{width:100%;aspect-ratio:9/16;object-fit:cover;display:block;background:#000}
