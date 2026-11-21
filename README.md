@@ -157,7 +157,8 @@ published by the app (see [Instagram publishing](#instagram-publishing)), off by
   0.5)`, and the caption model sees the most used tags and the newest good and bad clips with
   their tags and notes when it rates new ones. Timing tags are counted only; they do not move
   cut points. `clips taste` prints the table and the tag counts.
-- **Filters**: the Posts and Pilot review filters are remembered per browser (a cookie).
+- **Filters**: the Posts and Pilot review filters are remembered per browser (local storage
+  in the app, a cookie on the classic pages).
   Approve, Reject and Done move on to the next clip in the filtered, sorted list; the clip page
   shows
   Previous and Next within it.
@@ -169,14 +170,45 @@ published by the app (see [Instagram publishing](#instagram-publishing)), off by
   every request and stalls the server inside the service's memory limit. Set `llm.url` to use a
   shared OpenAI-compatible server instead.
 
+## Review site
+
+`clips-web` serves a mobile-first app (Nuxt 4 with Nuxt UI, in `web/`) and the JSON API it
+uses, behind the same Basic auth and same-origin check on writes. On a phone it has a bottom
+tab bar (Today, Posts, Queue, Streamers, More); on a wide screen a sidebar. Clip pages keep
+their decision buttons at the bottom of the screen, swipe left or right for the next or
+previous clip, and take keys on a keyboard (A approve, R reject, S save, J next, K previous;
+U "not sure" on the pilot's clip review). Dark by default, with a light mode.
+
 | Page | What |
 |---|---|
+| `/` | Today: the day's posting plan against its target, drafts waiting, who records, service health and warnings |
 | `/posts` | Getting clips posted: all clips with drafts; filter by status and streamer, sort by score, chat spike, chatters, model rating, newest or shortest |
-| `/p/<clip>` | Player, why the clip was made, caption options, edit caption and hashtags, good and bad tags, approve, reject, redraft with a note, mark posted, Done |
-| `/review`, `/c/<clip>` | Pilot review: the pilot's daily random review set and all candidates, rated with the same verdicts and tags (`/eval` is the pilot's missed-moment check) |
+| `/p/<clip>` | Player, why the clip was made, caption options (picking one fills the caption), edit caption and hashtags, good and bad tags, approve, reject, redraft with a note, mark posted, Done |
 | `/queue` | Approved posts not yet Done, with the full post text, copy, share, download and Done (one or ticked) |
 | `/streamers` | Who records, who waits for a slot; per streamer Auto, Favorite or Never, "Record instead of" a recording streamer, "Stop for this stream", and the taste effect |
-| `/api/posts`, `/api/posts/<clip>`, `/api/feedback` | The same as JSON; `POST /api/posts/<clip>` with `{"action": "approve" \| "reject" \| "save" \| "regen" \| "feedback" \| "posted" \| "stats" \| "ig_publish", ...}` for scripts and agents |
+| `/status` | Pilot run, heartbeats, channels, candidates in the last 24 hours, disk and recent events |
+| `/review`, `/c/<clip>` | Pilot review: the pilot's daily random review set and all candidates, rated with the same verdicts and tags |
+| `/eval`, `/e/<window>` | The pilot's missed-moment check |
+| `/reports` | Pilot reports |
+| `/classic/...` | The older server-rendered pages (same paths under `/classic`), kept for a while |
+
+The API (JSON; writes are `POST` with a JSON object body):
+
+| Endpoint | What |
+|---|---|
+| `GET /api/today`, `GET /api/status` | Home screen and status |
+| `GET /api/posts`, `GET /api/posts/<clip>`, `GET /api/feedback` | Posts list (`status`, `channel`, `sort`, `offset`, `limit`), one clip with its place in the list, caption feedback |
+| `POST /api/posts/<clip>` | `{"action": "approve" \| "reject" \| "save" \| "unplan" \| "done" \| "regen" \| "feedback" \| "draft_now" \| "posted" \| "stats" \| "ig_publish", ...}`; with `filters` the reply names the `next` clip |
+| `GET /api/queue`, `POST /api/queue/done` | The posting plan; Done for several clips (`{"ids": [...]}`) |
+| `GET /api/streamers`, `POST /api/streamers` | Streamer rows; `{"action": "mode" \| "swap" \| "skip" \| "record_now" \| "clear" \| "measure", "login": ...}` |
+| `GET /api/review`, `GET /api/candidates/<clip>`, `POST /api/candidates/<clip>/review`, `POST /api/candidates/<clip>/story` | Pilot review and ratings |
+| `GET /api/eval`, `GET /api/eval/<window>`, `POST /api/eval/<window>/review` | Missed-moment check |
+| `GET /api/reports` | Report files |
+
+The app is built on the machine that deploys (`deploy/deploy.sh` runs `pnpm install` and
+`pnpm generate` in `web/`) and ships as static files in the release's `webui/`, so the
+service host needs no Node. Fonts and icons are bundled at build time; the app loads nothing
+from outside. Without a `webui/` folder (a Python-only checkout) `/` shows the classic pages.
 
 ## Recording choices and clip clean-up
 
@@ -236,6 +268,7 @@ endpoint, so nothing on the host needs a public link.
 | Disk | Raw video is about 3.7 GB per hour per 1080p60 stream; raw retention is capped by `retention.raw_quota_gb` |
 | Twitch account and developer app | Public client type, device code flow, scope `user:read:chat` only |
 | llama.cpp CUDA build and a GGUF model (post desk only) | `llm.server_bin`, `llm.model`, `llm.mmproj`; about 19 GB of disk and 18 GB of GPU memory while drafting |
+| Node 24 and pnpm on the deploying machine | Builds the review site's app (`web/`); not needed on the service host |
 
 ## Setup
 
@@ -321,7 +354,7 @@ endpoint, so nothing on the host needs a public link.
 
 ## Deploy, upgrade, roll back
 
-`deploy/deploy.sh` packages this tree, names it by content hash, unpacks it into
+`deploy/deploy.sh` builds the review site's app, packages this tree, names it by content hash, unpacks it into
 `/opt/clips/releases/<rev>` and switches `/opt/clips/current`. Recorders that are
 capturing keep running until `deploy/deploy.sh --restart-recorders`. Roll back with
 `bash /opt/clips/releases/<old-rev>/deploy/install.sh <old-rev>` on the service host.
@@ -349,6 +382,9 @@ capturing keep running until `deploy/deploy.sh --restart-recorders`. Roll back w
   the owner controls (favorite, swap, skip and never through the monitor's admission step,
   ratings and tags, taste weights and ranking, clean-up policy and file deletion, Done,
   remembered filters). Tests that need the runtime packages skip without them.
+  `tests.test_api` covers the review site's API and the `/classic` pages.
+- `pnpm --dir web test` and `pnpm --dir web typecheck`: the app's text and filter helpers,
+  and its types.
 - `tests/synthetic_pipeline.py`: end-to-end timing check with a fake live HLS source
   (ads, missing segments, a discontinuity) through the real recorder and worker. Run it
   on the service host; it needs ffmpeg and the GPU.
