@@ -62,7 +62,7 @@ global_per_hour = 20
 
 [retention]
 raw_quota_gb = 450
-raw_max_age_h = 48
+raw_max_age_h = 12  # enough for clip sources (minutes) and miss-check windows (up to 8 h)
 derived_quota_gb = 220
 
 [review]
@@ -104,7 +104,8 @@ port = 8090
 
 [cleanup]
 # unreviewed_after_h = 72  # delete never-approved clips' videos after this
-# rejected_after_h = 24
+# rejected_after_h = 1
+# held_after_h = 24  # drafts left off the day's shortlist
 
 [taste]
 # enabled = true  # approvals and rejections steer clip budgets, slots and ranking
