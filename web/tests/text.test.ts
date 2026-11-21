@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { ago, age, composeText, errorText, filterQuery, filtersFrom, hoursMinutes, loginOf } from '../app/utils/text'
+import { ago, age, composeText, dayLabel, errorText, filterQuery, filtersFrom, hoursMinutes, loginOf } from '../app/utils/text'
 
 const DEF = { status: 'review', channel: '', sort: 'score' }
 
@@ -27,6 +27,22 @@ describe('time helpers', () => {
     expect(age(null)).toBe('-')
     expect(hoursMinutes(3 * 3600 + 5 * 60 + 59)).toBe('3h 05m')
     expect(hoursMinutes(-5)).toBe('0h 00m')
+  })
+})
+
+describe('dayLabel', () => {
+  const now = new Date(2026, 10, 21, 1, 15) // Sat Nov 21
+  it('names the days around today', () => {
+    expect(dayLabel('2026-11-21', now)).toBe('Today')
+    expect(dayLabel('2026-11-20', now)).toBe('Yesterday')
+    expect(dayLabel('2026-11-22', now)).toBe('Tomorrow')
+  })
+  it('gives other days a weekday and date', () => {
+    expect(dayLabel('2026-11-23', now)).toBe('Mon 11-23')
+    expect(dayLabel('2026-11-18', now)).toBe('Wed 11-18')
+  })
+  it('leaves anything else as it is', () => {
+    expect(dayLabel('unplanned', now)).toBe('unplanned')
   })
 })
 

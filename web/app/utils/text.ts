@@ -23,6 +23,19 @@ export function dayTime(t: number | null | undefined): string {
   return `${day} ${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`
 }
 
+/** "Today", "Yesterday", "Tomorrow" or "Sun 11-23" for a YYYY-MM-DD day. */
+export function dayLabel(day: string, now: Date = new Date()): string {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(day)
+  if (!m) return day
+  const d = new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]))
+  const today = new Date(now.getFullYear(), now.getMonth(), now.getDate())
+  const diff = Math.round((d.getTime() - today.getTime()) / 86400000)
+  if (diff === 0) return 'Today'
+  if (diff === -1) return 'Yesterday'
+  if (diff === 1) return 'Tomorrow'
+  return `${d.toLocaleDateString('en-US', { weekday: 'short' })} ${m[2]}-${m[3]}`
+}
+
 /** "3h 05m" */
 export function hoursMinutes(seconds: number): string {
   const s = Math.max(0, Math.floor(seconds))

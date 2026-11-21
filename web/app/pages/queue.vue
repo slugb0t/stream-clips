@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import type { Queue } from '~/utils/types'
+import { dayLabel } from '~/utils/text'
 
 // The posting plan: copy the text, share or download the video, post it, then press Done.
 const api = useApi()
@@ -59,10 +60,10 @@ async function doneTicked() {
         </p>
 
         <section v-for="d in data.days" :key="d.day">
-          <SectionTitle :title="d.label" icon="i-lucide-calendar">
+          <SectionTitle :title="d.label === 'Today' ? 'Today' : d.day === 'unplanned' ? 'Not planned' : dayLabel(d.day)" icon="i-lucide-calendar">
             <span class="text-xs text-muted">{{ d.items.length }} clip{{ d.items.length === 1 ? '' : 's' }}</span>
           </SectionTitle>
-          <div class="grid gap-3 md:grid-cols-2">
+          <div class="grid grid-cols-1 gap-3 md:grid-cols-2">
             <div v-for="it in d.items" :key="it.id" class="flex gap-3 rounded-xl border border-default bg-elevated/40 p-3">
               <NuxtLink :to="`/p/${encodeURIComponent(it.id)}`" class="flex-none">
                 <img :src="it.thumb" alt="" loading="lazy" class="aspect-[9/16] w-24 rounded-lg bg-black object-cover">
@@ -80,9 +81,9 @@ async function doneTicked() {
                     </div>
                   </div>
                 </div>
-                <p class="line-clamp-4 whitespace-pre-wrap rounded-lg bg-muted/60 p-2 text-xs">
-                  {{ it.text }}
-                </p>
+                <div class="rounded-lg bg-muted/60 p-2 text-xs">
+                  <p class="line-clamp-4 whitespace-pre-wrap">{{ it.text }}</p>
+                </div>
                 <div class="flex flex-wrap gap-1.5">
                   <UButton icon="i-lucide-copy" label="Copy text" color="neutral" variant="soft" size="sm" @click="copy(it.text)" />
                   <UButton v-if="canShareFiles" icon="i-lucide-share-2" :label="sharing === it.video ? 'Preparing...' : 'Share'" :loading="sharing === it.video" color="neutral" variant="soft" size="sm" @click="shareVideo(it.video, it.download_name)" />
@@ -101,7 +102,7 @@ async function doneTicked() {
           </div>
         </div>
       </template>
-      <div v-else class="grid gap-3 md:grid-cols-2">
+      <div v-else class="grid grid-cols-1 gap-3 md:grid-cols-2">
         <USkeleton v-for="i in 4" :key="i" class="h-44 rounded-xl" />
       </div>
     </PageBody>
