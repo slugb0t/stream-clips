@@ -233,6 +233,70 @@ class ApiTest(unittest.TestCase):
         self.assertEqual(get("/../webui2/x.txt")[2], b"<html>app</html>")  # never a file outside webui
         self.assertEqual(get("/%2e%2e/webui2/x.txt")[2], b"<html>app</html>")
 
+    def test_results_save_delete_screenshot_and_pages(self):
+        import base64
+
+        code, out = self.post("/api/posts/c1/stats", {"action": "save", "entries": [{"platform": "tiktok", "views": "12.3K", "likes": "900"}]})
+        self.assertEqual(code, 200, out)
+        res = out["post"]["results"]
+        self.assertEqual(res["latest"]["tiktok"]["views"], 12300)
+        self.assertEqual([p["key"] for p in res["platforms"]], ["tiktok", "instagram", "facebook", "youtube"])
+        self.assertEqual(len(out["post"]["posting"]), 4)
+        self.assertEqual(out["post"]["status"], "posted")
+        code, out = self.post("/api/posts/c1/stats", {"action": "delete", "id": res["history"][0]["id"]})
+        self.assertEqual(code, 200, out)
+        self.assertEqual(out["post"]["results"]["history"], [])
+        self.assertEqual(self.post("/api/posts/c1/stats", {"action": "save", "entries": [{"platform": "tiktok"}]})[0], 400)
+        jpeg = "data:image/jpeg;base64," + base64.b64encode(b"\xff\xd8\xff" + b"x" * 50).decode()
+        code, out = self.post("/api/posts/c1/stats/read", {"image": jpeg, "platform": "tiktok"})
+        self.assertEqual(code, 200, out)
+        self.assertTrue(out["id"])
+        self.assertEqual(self.post("/api/posts/c1/stats/read", {"image": "nope"})[0], 400)
+        _, detail = self.get("/api/posts/c1")
+        self.assertEqual([r["status"] for r in detail["results"]["reads"]], ["queued"])
+        self.assertIsNone(self.get("/api/posts/c2")[1]["results"])  # a draft has no Results section
+        code, page = self.get("/api/results", days="all")
+        self.assertEqual(code, 200)
+        self.assertEqual((page["steering"]["active"], page["steering"]["min"]), (False, 10))
+        self.assertEqual(self.get("/api/results", days="7", platform="instagram")[1]["platform"], "instagram")
+        self.assertIn("stats_due", self.get("/api/today")[1])
+
+    def test_post_bodies_are_capped(self):
+        import http.client
+        import threading
+        from http.server import ThreadingHTTPServer
+
+        pw = Path(self.tmp.name) / "pw"
+        pw.write_text("secret")
+        self.app.cfg["paths"]["web_password_file"] = str(pw)
+        app = self.web.App(self.app.cfg)
+
+        class H(self.web.Handler):
+            pass
+
+        H.app = app
+        srv = ThreadingHTTPServer(("127.0.0.1", 0), H)
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        auth = "Basic " + __import__("base64").b64encode(f"{self.app.cfg['web']['user']}:secret".encode()).decode()
+
+        def post(path, size):
+            c = http.client.HTTPConnection("127.0.0.1", srv.server_address[1], timeout=10)
+            c.putrequest("POST", path)
+            c.putheader("Authorization", auth)
+            c.putheader("Content-Type", "application/json")
+            c.putheader("Content-Length", str(size))
+            c.endheaders()
+            code = c.getresponse().status
+            c.close()
+            return code
+
+        try:
+            self.assertEqual(post("/api/posts/c1", 2_000_000), 413)
+            self.assertEqual(post("/api/posts/c1/stats/read", 9_000_000), 413)
+        finally:
+            srv.shutdown()
+            srv.server_close()
+
 
 if __name__ == "__main__":
     unittest.main()

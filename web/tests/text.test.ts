@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { ago, age, composeText, dayLabel, errorText, filterQuery, filtersFrom, hoursMinutes, loginOf } from '../app/utils/text'
+import { ago, age, compact, composeText, dayLabel, errorText, filterQuery, filtersFrom, hoursMinutes, loginOf } from '../app/utils/text'
 
 const DEF = { status: 'review', channel: '', sort: 'score' }
 
@@ -71,5 +71,13 @@ describe('post filters', () => {
   it('only puts non-default filters in URLs', () => {
     expect(filterQuery(DEF)).toEqual({})
     expect(filterQuery({ status: 'all', channel: 'kai', sort: 'score' })).toEqual({ status: 'all', channel: 'kai' })
+  })
+})
+
+describe('compact', () => {
+  it('writes view counts as people do', () => {
+    expect([950, 12300, 1200000, 250000, 3e9].map(n => compact(n))).toEqual(['950', '12.3K', '1.2M', '250K', '3B'])
+    expect(compact(null)).toBe('-')
+    expect(compact(1000)).toBe('1K')
   })
 })
