@@ -130,6 +130,11 @@ published by the app (see [Instagram publishing](#instagram-publishing)), off by
   (`posts.credit`) names the channel.
 - **Score**: 65% model rating, 35% chat spike (`2.5 * log2(ratio)`, capped at 10), plus 1.5
   if the clip was accepted in review (minus 3 if rejected).
+- **Shortlist**: only the best `posts.shortlist_per_day` clips of each day (by score) wait for
+  review, at most `posts.shortlist_per_streamer` per streamer and one per moment (clips of the
+  same stream closer than `posts.shortlist_moment_s`). Clips already decided keep their place,
+  so a decision does not pull in the next clip. The other drafts are held back: they have their
+  own tab, can still be approved, and are cleaned up like any unreviewed clip. `0` turns it off.
 - **Feedback**: edits made before approving, and notes ("less cringe", "never say bro"),
   are stored in `post_feedback`; the newest style notes and edits go into every request, so
   the drafts follow the owner's taste. "New options with this note" redrafts one clip.
@@ -182,7 +187,7 @@ U "not sure" on the pilot's clip review). Dark by default, with a light mode.
 | Page | What |
 |---|---|
 | `/` | Today: the day's posting plan against its target, drafts waiting, who records, service health and warnings |
-| `/posts` | Getting clips posted: all clips with drafts; filter by status and streamer, sort by score, chat spike, chatters, model rating, newest or shortest |
+| `/posts` | Getting clips posted: the day's shortlist to review, held-back drafts and every other status; filter by streamer, sort by score, chat spike, chatters, model rating, newest or shortest |
 | `/p/<clip>` | Player, why the clip was made, caption options (picking one fills the caption), edit caption and hashtags, good and bad tags, approve, reject, redraft with a note, mark posted, Done |
 | `/queue` | Approved posts not yet Done, with the full post text, copy, share, download and Done (one or ticked) |
 | `/streamers` | Who records, who waits for a slot; per streamer Auto, Favorite or Never, "Record instead of" a recording streamer, "Stop for this stream", and the taste effect |

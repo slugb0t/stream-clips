@@ -284,6 +284,11 @@ DEFAULTS: dict[str, Any] = {
                          "#streamer", "#gtaroleplay", "#fails", "#clips"],
         "credit": "\U0001F3AE twitch.tv/{login}",
         "lookback_h": 48,  # draft captions for ready clips this recent
+        # Only the best clips of each day wait for review (by score, decided ones included); the
+        # rest are held back (own tab, cleaned up like any unreviewed clip). 0 = review every draft.
+        "shortlist_per_day": 15,
+        "shortlist_per_streamer": 4,
+        "shortlist_moment_s": 300,  # clips of the same stream closer than this are one moment
         "min_per_day": 2,  # auto-pick tops the day up to this when nothing was approved
         "max_per_day": 4,
         "autopick": True,

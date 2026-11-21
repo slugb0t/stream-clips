@@ -4,7 +4,7 @@ import json
 import tempfile
 import time
 import unittest
-from datetime import datetime
+from datetime import datetime, timezone
 from pathlib import Path
 
 from streamclips import config, db, posts
@@ -84,6 +84,56 @@ class PromptTest(unittest.TestCase):
         s = posts.schema(PCFG)
         self.assertEqual(s["properties"]["hashtags"]["items"]["enum"], PCFG["hashtag_pool"])
         self.assertEqual(s["properties"]["captions"]["minItems"], PCFG["options"])
+
+
+class ShortlistTest(unittest.TestCase):
+    """Only the best clips of each day wait for review; the rest are held back."""
+
+    T0 = 1795000000.0  # 2026-11-18 morning, UTC
+
+    def row(self, cid, login, score, at, stream="s1", onset=None):
+        return {"id": cid, "login": login, "score": score, "stream_id": stream, "created_at": self.T0 + at,
+                "media_onset": self.T0 + at if onset is None else onset}
+
+    def test_best_per_day_with_streamer_cap_and_one_per_moment(self):
+        utc = timezone.utc
+        rows = [self.row("a1", "a", 9, 0), self.row("a2", "a", 8, 60),  # same moment as a1: held back
+                self.row("a3", "a", 7, 3600), self.row("a4", "a", 6.5, 7200),  # a4: over the cap of 2
+                self.row("b1", "b", 6, 600, "s2"), self.row("b2", "b", 5, 4000, "s2"),  # b2: over the 3 a day
+                self.row("c1", "c", 4, 86400, "s3"),  # the next day has room
+                self.row("n1", "c", None, 100, "s3")]  # not drafted yet: waits
+        self.assertEqual(posts.shortlist_pick(rows, 3, 2, 300, utc), ["a1", "a3", "b1", "c1"])
+        self.assertEqual(posts.shortlist_pick(rows, 3, 2, 0, utc), ["a1", "a2", "b1", "c1"])  # no moment rule
+
+    @unittest.skipUnless(HAVE_TZ, "no time zone database")
+    def test_review_tab_shows_the_shortlist_and_held_back_the_rest(self):
+        from streamclips import postdesk
+
+        with tempfile.TemporaryDirectory() as tmp:
+            cfg = config.load("/nonexistent.toml")
+            cfg["posts"].update(shortlist_per_day=2, shortlist_per_streamer=2)
+            conn = db.connect(str(Path(tmp) / "state.db"))
+            db.init(conn)
+            now = time.time()
+            for i, (status, score) in enumerate([("rejected", 9), ("draft", 8), ("draft", 7), ("draft", 6)]):
+                conn.execute("INSERT INTO candidates(id,login,stream_id,status,preset,media_onset,created_at) "
+                             "VALUES(?,?,?,?,?,?,?)", (f"c{i}", "kai", "s1", "ready", "short", now + 600 * i, now + i))
+                conn.execute("INSERT INTO posts(candidate_id,login,status,score) VALUES(?,?,?,?)", (f"c{i}", "kai", status, score))
+            self.assertEqual(postdesk.list_ids(conn, {}), ["c1", "c2", "c3"])  # before the first refresh: everything
+            posts.refresh_shortlist(conn, cfg)
+            # the rejected clip keeps its place, so only one draft waits; the others are held back
+            self.assertEqual(postdesk.list_ids(conn, {}), ["c1"])
+            self.assertEqual(postdesk.list_ids(conn, {"status": ["held"]}), ["c2", "c3"])
+            counts = postdesk.tab_counts(conn, {})
+            self.assertEqual((counts["review"], counts["held"], counts["rejected"]), (1, 2, 1))
+            self.assertTrue(postdesk.held_back(conn, "c2"))
+            self.assertFalse(postdesk.held_back(conn, "c1"))
+            cfg["posts"]["shortlist_per_day"] = 0  # off: every draft waits again
+            posts.refresh_shortlist(conn, cfg)
+            self.assertEqual(postdesk.list_ids(conn, {}), ["c1", "c2", "c3"])
+            self.assertEqual(postdesk.tab_counts(conn, {})["held"], 0)
+            self.assertIsNone(postdesk.shortlist_info(conn))
+            conn.close()
 
 
 @unittest.skipUnless(HAVE_TZ, "no time zone database")

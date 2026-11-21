@@ -13,7 +13,7 @@ const loading = ref(false)
 const error = ref('')
 
 const TABS = [
-  { key: 'review', label: 'To review' }, { key: 'approved', label: 'Approved' }, { key: 'auto_picked', label: 'Auto-picked' },
+  { key: 'review', label: 'To review' }, { key: 'held', label: 'Held back' }, { key: 'approved', label: 'Approved' }, { key: 'auto_picked', label: 'Auto-picked' },
   { key: 'posted', label: 'Posted' }, { key: 'rejected', label: 'Rejected' }, { key: 'undrafted', label: 'No draft yet' }, { key: 'all', label: 'All' }
 ]
 const SORTS = [
@@ -88,6 +88,13 @@ function reset() {
     </PageHeader>
     <PageBody>
       <LoadError v-if="error" :message="error" @retry="load()" />
+      <p v-if="list?.shortlist && filters.status === 'review'" class="text-sm text-muted">
+        The best {{ list.shortlist.per_day }} clips of each day by score, a few per streamer and one per moment. Clips you already decided count, so the list does not refill.
+        <ULink v-if="list.counts.held" class="text-primary" @click="filters.status = 'held'">{{ list.counts.held }} more held back</ULink>
+      </p>
+      <p v-else-if="list?.shortlist && filters.status === 'held'" class="text-sm text-muted">
+        Drafts that did not make their day's best. You can still approve them; otherwise they are cleaned up like any unreviewed clip.
+      </p>
       <div v-if="items.length" class="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5">
         <ClipCard v-for="it in items" :key="it.id" :item="it" />
       </div>

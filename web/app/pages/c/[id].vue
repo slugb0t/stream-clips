@@ -140,12 +140,10 @@ useClipNav(page, {
       <USkeleton v-else-if="!loadError" class="mx-auto aspect-[9/16] h-[62dvh] max-w-full rounded-2xl" />
     </PageBody>
 
-    <div v-if="cand" class="fixed inset-x-0 bottom-0 z-40 border-t border-default bg-default/90 pb-[env(safe-area-inset-bottom)] backdrop-blur lg:left-60">
-      <div class="mx-auto flex max-w-6xl gap-2 px-4 py-2.5">
-        <UButton label="Bad clip" icon="i-lucide-thumbs-down" color="error" variant="soft" size="lg" class="flex-1 justify-center" :loading="busy === 'reject'" @click="rate('reject')" />
-        <UButton label="Not sure" color="neutral" variant="outline" size="lg" class="flex-1 justify-center" :loading="busy === 'unsure'" @click="rate('unsure')" />
-        <UButton label="Good clip" icon="i-lucide-thumbs-up" color="success" size="lg" class="flex-1 justify-center" :loading="busy === 'accept'" @click="rate('accept')" />
-      </div>
-    </div>
+    <ActionBar v-if="cand">
+      <UButton label="Bad clip" icon="i-lucide-thumbs-down" color="error" variant="soft" size="lg" :loading="busy === 'reject'" @click="rate('reject')" />
+      <UButton label="Not sure" color="neutral" variant="outline" size="lg" :loading="busy === 'unsure'" @click="rate('unsure')" />
+      <UButton label="Good clip" icon="i-lucide-thumbs-up" color="success" size="lg" :loading="busy === 'accept'" @click="rate('accept')" />
+    </ActionBar>
   </div>
 </template>

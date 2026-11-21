@@ -40,7 +40,7 @@ const diskPct = computed(() => (data.value ? (100 * data.value.disk.raw_gb) / Ma
         </div>
 
         <div class="grid grid-cols-2 gap-3 lg:grid-cols-4">
-          <StatTile to="/posts" icon="i-lucide-clapperboard" label="Drafts to review" :value="data.counts.review ?? 0" :sub="`${data.counts.approved ?? 0} approved, waiting for a slot`" />
+          <StatTile to="/posts" icon="i-lucide-clapperboard" label="Drafts to review" :value="data.counts.review ?? 0" :sub="data.shortlist && data.counts.held ? `best of each day; ${data.counts.held} held back` : `${data.counts.approved ?? 0} approved, waiting for a slot`" />
           <StatTile
             to="/queue"
             icon="i-lucide-calendar-check"

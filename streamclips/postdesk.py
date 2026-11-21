@@ -18,7 +18,7 @@ from pathlib import Path
 
 from . import cleanup, db, instagram, posts, taste, topclips
 
-STATUS_TABS = [("review", "To review"), ("approved", "Approved"), ("auto_picked", "Auto-picked"), ("posted", "Posted"),
+STATUS_TABS = [("review", "To review"), ("held", "Held back"), ("approved", "Approved"), ("auto_picked", "Auto-picked"), ("posted", "Posted"),
                ("rejected", "Rejected"), ("undrafted", "No draft yet"), ("all", "All")]
 SORTS = [("score", "Best score"), ("new", "Newest"), ("chat", "Chat spike"), ("chatters", "Most chatters"),
          ("rating", "Model rating"), ("short", "Shortest")]
@@ -150,6 +150,12 @@ LIST_COLS = ("c.*, p.status AS p_status, p.caption AS p_caption, p.score AS p_sc
              f"p.plan_day AS p_day, p.slot AS p_slot, {LATEST_VERDICT} AS r_verdict")
 
 
+# The day's shortlist (posts.refresh_shortlist): when it is on, only its drafts wait for review
+# and the other drafts are held back.
+SHORTLIST_ON = "EXISTS (SELECT 1 FROM meta m WHERE m.key='posts_shortlist' AND json_type(m.value, '$.ids')='array')"
+SHORTLIST_IDS = "(SELECT j.value FROM meta m, json_each(m.value, '$.ids') j WHERE m.key='posts_shortlist')"
+
+
 def _list_sql(q: dict, cols: str) -> tuple[str, list]:
     status = _q(q, "status", "review")
     login = _q(q, "channel")
@@ -158,7 +164,11 @@ def _list_sql(q: dict, cols: str) -> tuple[str, list]:
            "WHERE c.status='ready' AND c.preset='short'")
     args: list = []
     if status == "review":  # clips whose video is gone are not reviewable
-        sql += " AND p.status IN ('draft','drafting','regen') AND c.purged_at IS NULL"
+        sql += (" AND p.status IN ('draft','drafting','regen') AND c.purged_at IS NULL"
+                f" AND (NOT {SHORTLIST_ON} OR c.id IN {SHORTLIST_IDS})")
+    elif status == "held":
+        sql += (" AND p.status IN ('draft','drafting','regen') AND c.purged_at IS NULL"
+                f" AND {SHORTLIST_ON} AND c.id NOT IN {SHORTLIST_IDS}")
     elif status == "undrafted":
         sql += " AND p.candidate_id IS NULL AND c.purged_at IS NULL"
     elif status in ("approved", "auto_picked"):
@@ -172,6 +182,27 @@ def _list_sql(q: dict, cols: str) -> tuple[str, list]:
         args.append(login)
     sql += f" ORDER BY {ORDER.get(sort, ORDER['score'])}, c.id"
     return sql, args
+
+
+def tab_counts(conn, q: dict) -> dict[str, int]:
+    """Clips per status tab, with the same rules (and streamer filter) as the list itself."""
+    out = {}
+    for key, _ in STATUS_TABS:
+        sql, args = _list_sql({**q, "status": [key]}, "COUNT(*)")
+        out[key] = conn.execute(sql.split(" ORDER BY ")[0], args).fetchone()[0]
+    return out
+
+
+def shortlist_info(conn) -> dict | None:
+    """{"per_day": n} while the day's shortlist is on, else None."""
+    v = db.meta_get(conn, "posts_shortlist")
+    return {"per_day": v.get("per_day")} if isinstance(v, dict) and isinstance(v.get("ids"), list) else None
+
+
+def held_back(conn, cid: str) -> bool:
+    """True when the shortlist is on and this clip is not on it."""
+    v = db.meta_get(conn, "posts_shortlist")
+    return isinstance(v, dict) and isinstance(v.get("ids"), list) and cid not in v["ids"]
 
 
 def list_rows(conn, q: dict, limit: int = 60, offset: int = 0):
@@ -215,8 +246,7 @@ def list_page(app, q: dict) -> tuple[str, str]:
         base.update(kw)
         return "/posts?" + urllib.parse.urlencode({k: v for k, v in base.items() if v})
 
-    counts = {r[0]: r[1] for r in conn.execute("SELECT status, COUNT(*) FROM posts GROUP BY status")}
-    counts["review"] = sum(counts.get(s, 0) for s in ("draft", "drafting", "regen"))
+    counts = tab_counts(conn, {"channel": [login]} if login else {})
     tabs = "".join(f"<a class='{'on' if k == status else ''}' href='{link(status=k, offset='')}'>{t}"
                    f"{(' ' + str(counts[k])) if counts.get(k) else ''}</a>" for k, t in STATUS_TABS)
     logins = [r[0] for r in conn.execute("SELECT DISTINCT login FROM candidates WHERE status='ready' ORDER BY login")]

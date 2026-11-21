@@ -129,6 +129,55 @@ def pick_auto(rows: list[dict], n: int, taken_logins: set[str] | None = None) ->
     return picked
 
 
+SHORTLIST_STATUSES = ("draft", "drafting", "regen", "approved", "auto_picked", "posted", "rejected")
+
+
+def shortlist_pick(rows: list[dict], per_day: int, per_streamer: int, moment_s: float, tz) -> list[str]:
+    """The clips worth the owner's time, per local day of the clip: the best `per_day` by score,
+    at most `per_streamer` per streamer and one per moment (clips of the same stream less than
+    `moment_s` apart count once). Clips already decided keep their place, so deciding on one
+    does not pull in the next; clips without a score (not drafted yet) wait."""
+    rows = sorted((r for r in rows if r["score"] is not None),
+                  key=lambda r: (-r["score"], -(r["media_onset"] or 0), r["id"]))
+    chosen: dict = {}
+    out = []
+    for r in rows:
+        day = datetime.fromtimestamp(r["created_at"], tz).date()
+        mine = chosen.setdefault(day, [])
+        if len(mine) >= per_day or sum(1 for o in mine if o["login"] == r["login"]) >= per_streamer:
+            continue
+        if moment_s and r["stream_id"] and any(
+                o["stream_id"] == r["stream_id"] and abs((o["media_onset"] or 0) - (r["media_onset"] or 0)) < moment_s
+                for o in mine):
+            continue
+        mine.append(r)
+        out.append(r["id"])
+    return out
+
+
+def shortlist(conn, cfg: Config) -> list[str] | None:
+    """The day's shortlist over the past week of drafted clips (posts.shortlist_per_day), or None
+    when it is off and every draft waits for review."""
+    pc = cfg["posts"]
+    per_day = int(pc.get("shortlist_per_day") or 0)
+    if per_day <= 0:
+        return None
+    rows = [dict(r) for r in conn.execute(
+        "SELECT p.candidate_id AS id, p.login, p.score, c.stream_id, c.media_onset, c.created_at FROM posts p "
+        f"JOIN candidates c ON c.id=p.candidate_id WHERE p.status IN ({','.join('?' * len(SHORTLIST_STATUSES))}) "
+        "AND c.status='ready' AND c.created_at>?", (*SHORTLIST_STATUSES, time.time() - 7 * 86400))]
+    return shortlist_pick(rows, per_day, int(pc.get("shortlist_per_streamer") or per_day),
+                          float(pc.get("shortlist_moment_s") or 0), ZoneInfo(cfg["run"]["timezone"]))
+
+
+def refresh_shortlist(conn, cfg: Config) -> None:
+    """Store the shortlist for the review site (meta posts_shortlist) when it changed."""
+    ids = shortlist(conn, cfg)
+    value = None if ids is None else {"ids": sorted(ids), "per_day": int(cfg["posts"]["shortlist_per_day"])}
+    if db.meta_get(conn, "posts_shortlist") != value:
+        db.meta_set(conn, "posts_shortlist", value)
+
+
 def next_slot(day_rows: list[dict], slots: list[str], now_local: datetime) -> tuple[str, str] | None:
     """First free (day, slot) from today on, given posts already planned per day."""
     used: dict[str, set[str]] = {}
@@ -311,6 +360,7 @@ class PostService:
             try:
                 if self.pcfg["enabled"]:
                     busy = self.draft_next() or busy
+                    refresh_shortlist(self.conn, self.cfg)
                     self.autopick_if_due()
             except Exception:  # noqa: BLE001
                 log.exception("posts step failed")
