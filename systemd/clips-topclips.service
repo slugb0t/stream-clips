@@ -1,0 +1,20 @@
+[Unit]
+Description=Clips: a few of the day's Twitch top clips (checks hourly, runs once a day after topclips.daily_at)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=clips
+Group=clips
+EnvironmentFile=/etc/clips/clips.env
+Environment=HOME=/var/lib/clips
+WorkingDirectory=/var/lib/clips
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ReadWritePaths=/var/lib/clips /srv/clips-media /var/cache/clips /var/log/clips
+ProtectHome=yes
+ExecStart=/var/cache/clips/venv/bin/python -m streamclips.cli topclips --if-due
+TimeoutStartSec=30min
+Nice=15

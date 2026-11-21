@@ -1,0 +1,10 @@
+[Unit]
+Description=Clips: a few of the day's Twitch top clips (checks hourly, runs once a day after topclips.daily_at)
+
+[Timer]
+OnCalendar=*-*-* *:20:00
+Persistent=true
+RandomizedDelaySec=60
+
+[Install]
+WantedBy=timers.target
