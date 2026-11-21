@@ -16,7 +16,7 @@ import urllib.parse
 from datetime import datetime
 from pathlib import Path
 
-from . import cleanup, db, instagram, posts, taste, topclips
+from . import analytics, cleanup, db, instagram, posts, taste, topclips
 
 STATUS_TABS = [("review", "To review"), ("held", "Held back"), ("approved", "Approved"), ("auto_picked", "Auto-picked"), ("posted", "Posted"),
                ("rejected", "Rejected"), ("undrafted", "No draft yet"), ("all", "All")]
@@ -27,7 +27,12 @@ ORDER = {"score": "COALESCE(p.score,-1) DESC, c.media_onset DESC", "new": "c.med
          "short": "(c.refined_end - c.refined_start) ASC"}
 STATUS_LABEL = {"draft": "draft", "drafting": "drafting", "regen": "redrafting", "approved": "approved",
                 "auto_picked": "auto-picked", "posted": "posted", "rejected": "rejected", None: "no draft"}
-PLATFORMS = (("tiktok", "TikTok"), ("instagram", "Instagram"))
+
+
+def platforms(cfg) -> list[tuple[str, str]]:
+    """Where clips get posted (posts.platforms): [(key, label)]."""
+    return analytics.platforms(cfg)
+
 
 CSS = """
 .chips{display:flex;gap:6px;flex-wrap:wrap;margin:8px 0}.chips a,.chips span{padding:4px 10px;border-radius:14px;border:1px solid var(--line);
@@ -380,7 +385,7 @@ def post_page(app, cid: str, lq: dict | None = None, did: str = "", last: str = 
         if p["status"] in posts.PLANNED:
             items = []
             ig_ready = instagram.ready(app.cfg)
-            for k, label in PLATFORMS:
+            for k, label in platforms(app.cfg):
                 e = instagram.ig_entry(p["posted"]) if k == "instagram" else posted.get(k)
                 state = (e or {}).get("state", "done") if e else None
                 manual = (f"<form method=post action='/p/{qid}' style='display:flex;gap:6px;flex-wrap:wrap'>"
@@ -504,7 +509,7 @@ def queue_page(app) -> tuple[str, str]:
             text = posts.compose(r["caption"] or "", tags, r["c_login"], pc)
             posted = _jl(r["posted"], {})
             states = []
-            for k, lbl in PLATFORMS:
+            for k, lbl in platforms(app.cfg):
                 e = instagram.ig_entry(r["posted"]) if k == "instagram" else posted.get(k)
                 if e:
                     st = e.get("state", "done")
@@ -641,26 +646,17 @@ def handle_action(app, cid: str, form: dict, source: str) -> tuple[bool, str]:
         return bool(note), "note saved" if note else "empty note"
     if action == "posted":
         platform = _q(form, "platform")
-        if platform not in dict(PLATFORMS):
+        if platform not in dict(platforms(cfg)):
             return False, "unknown platform"
         posted = _jl(p["posted"], {})
         posted[platform] = {"at": now, "url": _q(form, "url").strip()[:500], "by": source}
         db.update(conn, "posts", "candidate_id", cid, posted=json.dumps(posted), status="posted", status_by=source,
                   status_at=now, updated_at=now)
         return True, f"marked posted on {platform}"
-    if action == "stats":
-        platform = _q(form, "platform")
-        if platform not in dict(PLATFORMS):
-            return False, "unknown platform"
-        stats = _jl(p["stats"], {})
-        entry = {"at": now}
-        for k in ("views", "likes", "comments", "shares", "saves"):
-            v = _q(form, k).strip()
-            if v.isdigit():
-                entry[k] = int(v)
-        stats[platform] = entry
-        db.update(conn, "posts", "candidate_id", cid, stats=json.dumps(stats), updated_at=now)
-        return True, "stats saved"
+    if action == "stats":  # older forms: one platform's numbers (the Results section saves through analytics)
+        entry = {k: _q(form, k) for k in ("platform", *analytics.COUNTS)}
+        ok, msg, _ids = analytics.save(conn, cfg, cid, [entry], source)
+        return ok, msg
     return False, f"unknown action {action!r}"
 
 

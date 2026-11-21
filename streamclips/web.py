@@ -348,9 +348,19 @@ class Handler(BaseHTTPRequestHandler):
             return
         if not self._same_origin():
             return self._send(403, b"cross-site request refused", "text/plain")
-        n = int(self.headers.get("Content-Length") or 0)
-        raw = self.rfile.read(n).decode()
         path = urllib.parse.urlparse(self.path).path
+        try:
+            n = int(self.headers.get("Content-Length") or 0)
+        except ValueError:
+            n = -1
+        # Screenshot uploads (base64 JPEG) may be a few MB; every other request is small.
+        limit = (float(self.app.cfg["analytics"]["max_upload_mb"]) * 4 / 3 + 0.1) * 1e6 if path.endswith("/stats/read") else 1e6
+        if not 0 <= n <= limit:
+            self.close_connection = True
+            if path.startswith("/api/"):
+                return self._json(413, {"error": "request too large"})
+            return self._send(413, b"request too large", "text/plain")
+        raw = self.rfile.read(n).decode()
         if path.startswith("/api/"):
             try:
                 body = json.loads(raw or "{}")
