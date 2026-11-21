@@ -135,6 +135,23 @@ class ShortlistTest(unittest.TestCase):
             self.assertIsNone(postdesk.shortlist_info(conn))
             conn.close()
 
+    @unittest.skipUnless(HAVE_TZ, "no time zone database")
+    def test_a_draft_whose_video_is_gone_never_moves_up(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            cfg = config.load("/nonexistent.toml")
+            cfg["posts"].update(shortlist_per_day=2, shortlist_per_streamer=2)
+            conn = db.connect(str(Path(tmp) / "state.db"))
+            db.init(conn)
+            now = time.time()
+            for i, score in enumerate([9, 8, 7]):
+                conn.execute("INSERT INTO candidates(id,login,stream_id,status,preset,media_onset,created_at) "
+                             "VALUES(?,?,?,?,?,?,?)", (f"c{i}", "kai", "s1", "ready", "short", now + 600 * i, now + i))
+                conn.execute("INSERT INTO posts(candidate_id,login,status,score) VALUES(?,?,?,?)", (f"c{i}", "kai", "draft", score))
+            self.assertEqual(posts.shortlist(conn, cfg), ["c0", "c1"])
+            conn.execute("UPDATE candidates SET purged_at=? WHERE id IN ('c0','c2')", (now,))  # cleaned up
+            self.assertEqual(posts.shortlist(conn, cfg), ["c1"])
+            conn.close()
+
 
 @unittest.skipUnless(HAVE_TZ, "no time zone database")
 class DeskActionTest(unittest.TestCase):
