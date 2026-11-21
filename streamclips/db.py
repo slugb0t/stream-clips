@@ -8,7 +8,7 @@ import sqlite3
 import time
 from pathlib import Path
 
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 6
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT, updated_at REAL);
@@ -143,7 +143,57 @@ CREATE TABLE IF NOT EXISTS runs (
   run_id TEXT PRIMARY KEY, started_at REAL, planned_end REAL, ended_at REAL,
   config_hash TEXT, revision TEXT, note TEXT
 );
+
+-- Post desk (posts.py): one row per clip that has a drafted post.
+-- status: drafting | draft | approved | auto_picked | posted | rejected | regen
+CREATE TABLE IF NOT EXISTS posts (
+  candidate_id TEXT PRIMARY KEY,
+  login TEXT, created_at REAL, updated_at REAL,
+  status TEXT, status_by TEXT, status_at REAL,
+  options TEXT,            -- JSON list of caption options drafted by the model
+  caption TEXT,            -- chosen or edited caption
+  hashtags TEXT,           -- JSON list, fixed + channel + extra
+  llm_score REAL, llm_reason TEXT, score REAL,
+  model TEXT, prompt_version INTEGER, gen_s REAL, error TEXT,
+  plan_day TEXT, slot TEXT,
+  posted TEXT,             -- JSON {"tiktok": {"at": t, "url": ...}, "instagram": {...}}
+  stats TEXT               -- JSON {"tiktok": {"views": n, "likes": n, "comments": n, "at": t}, ...}
+);
+CREATE INDEX IF NOT EXISTS posts_status ON posts(status, plan_day);
+
+-- Free-text feedback and caption edits; the newest are passed to the caption model.
+CREATE TABLE IF NOT EXISTS post_feedback (
+  id INTEGER PRIMARY KEY,
+  candidate_id TEXT, t REAL, source TEXT, kind TEXT, text TEXT, before TEXT, after TEXT
+);
+CREATE INDEX IF NOT EXISTS post_feedback_t ON post_feedback(t);
+
+-- The owner's recording choices per streamer (Streamers page). mode: auto | favorite | never.
+-- swap_in and skip hold a stream id ("record this stream now", "skip this stream") and end with it.
+CREATE TABLE IF NOT EXISTS layouts (
+  id INTEGER PRIMARY KEY,
+  login TEXT, stream_id TEXT, t REAL, measured_at REAL, kind TEXT, box TEXT, face_share REAL,
+  confirmed_until REAL, reason TEXT, frame TEXT, note TEXT, votes TEXT, error TEXT
+);
+CREATE INDEX IF NOT EXISTS layouts_login ON layouts(login, stream_id, t);
+
+CREATE TABLE IF NOT EXISTS layout_requests (login TEXT PRIMARY KEY, t REAL, reason TEXT);
+
+CREATE TABLE IF NOT EXISTS channel_prefs (
+  login TEXT PRIMARY KEY, mode TEXT DEFAULT 'auto', swap_in TEXT, skip TEXT, updated_at REAL, updated_by TEXT
+);
 """
+
+# Columns added after the first release: (table, column, type). Added in place, never dropped.
+COLUMNS = (
+    ("candidates", "purged_at", "REAL"),  # when the clip's video files were deleted (clean-up)
+    ("candidates", "purge_note", "TEXT"),  # why: done, posted, rejected, unreviewed
+    ("candidates", "source", "TEXT"),  # NULL: our recording; "twitch_top": a downloaded Twitch clip (topclips.py)
+    ("candidates", "source_ref", "TEXT"),  # the Twitch clip id
+    ("candidates", "source_info", "TEXT"),  # JSON: url, title, views, rank, clipped_by, same_moment
+    ("post_feedback", "reasons", "TEXT"),  # JSON list of reject reasons
+    ("reviews", "page", "TEXT"),  # where the rating was given: review (pilot page, also NULL) or posts
+)
 
 
 def connect(path: str) -> sqlite3.Connection:
@@ -158,6 +208,13 @@ def connect(path: str) -> sqlite3.Connection:
 
 def init(conn: sqlite3.Connection) -> None:
     conn.executescript(SCHEMA)
+    for table, col, typ in COLUMNS:
+        if col not in {r[1] for r in conn.execute(f"PRAGMA table_info({table})")}:
+            try:
+                conn.execute(f"ALTER TABLE {table} ADD COLUMN {col} {typ}")
+            except sqlite3.OperationalError as exc:  # another service added it first
+                if "duplicate column" not in str(exc):
+                    raise
     conn.execute(f"PRAGMA user_version={SCHEMA_VERSION}")
 
 
