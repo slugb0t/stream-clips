@@ -24,6 +24,14 @@ compute_type = "int8_float16"
 
 [render]
 default_layout = "fullwidth_blur"
+caption_style = "gamer"       # gamer | highlight | bounce | classic (also settable per channel)
+censor = true                 # captions show profanity as first letter + asterisks ("s***")
+# censor_words = ["damn"]     # extra words to mask
+# caption_fixes = { "Gigi's" = "GGs" }   # extra fixes for misheard lingo (some are built in)
+
+[speaker]
+# Captions keep only the streamer's speech: on | shadow (log decisions, keep every word) | off
+mode = "on"
 
 # Per-channel layout overrides, set after checking real frames, e.g.
 # [render.channels.kaicenat]
@@ -69,6 +77,58 @@ timezone = "UTC"
 # Never expose it to the internet directly.
 bind = "127.0.0.1"
 port = 8090
+# Only these client addresses may connect (empty = any). Behind a Tailscale subnet router
+# or `tailscale serve` on another machine, list only that machine to keep the site tailnet-only.
+# allow_from = ["127.0.0.1", "192.0.2.10"]
+
+# Post desk (see README): local caption model and posting plan. Defaults are in config.py.
+[llm]
+# url = ""  # empty = start llama-server on demand; or a shared OpenAI-compatible server
+# server_bin = "/var/cache/clips/llm/current/llama-server"
+# model = "/var/cache/clips/llm/models/Qwen3.8-27B-UD-Q4_K_M.gguf"
+# mmproj = "/var/cache/clips/llm/models/Qwen3.8-27B-mmproj-F16.gguf"
+# idle_unload_s = 600
+
+[posts]
+# min_per_day = 2
+# max_per_day = 4
+# slots = ["12:00", "16:00", "19:00", "21:30"]
+# autopick_at = "18:00"
+# hashtag_pool = ["#gtavi", "#gta6clips", "#twitchclips", "#gamingclips", "#gaming", "#funnymoments"]
+# channel_tags = { kaicenat = "#KaiCenat" }
+
+[cleanup]
+# unreviewed_after_h = 72  # delete never-approved clips' videos after this
+# rejected_after_h = 24
+
+[taste]
+# enabled = true  # approvals and rejections steer clip budgets, slots and ranking
+# score_bonus = 4.0
+
+[topclips]
+# Once a day: 5 random picks from ranks 50 to 100 of the watched streamers' GTA VI Twitch clips
+# of the past 24 hours (by views, one per moment), made into clips (clips-topclips.timer).
+# enabled = true
+# daily_at = "08:00"
+# picks = 5
+# rank_from = 50
+# rank_to = 100
+# max_per_streamer = 2
+
+[layout]
+# Where each streamer's webcam is, measured from the live recording by the caption model at
+# every stream and recording start and every recheck_min minutes; each clip checks for a face
+# in the box before using it. The boxes under [render.channels.*] are only used until the
+# first measurement. auto_layout = false under [render.channels.<login>] turns it off for one.
+# enabled = true
+# recheck_min = 30
+# min_face_share = 0.34
+# avatar_layout = "fullwidth_blur"  # or "gameplay_facecam" to show an avatar on top too
+
+[instagram]
+# enabled = false  # true after `clips ig login`
+# auto_publish = "off"  # "approved", or "all" to include auto-picks
+# min_gap_min = 120
 
 # Channels to watch, in priority order. Only verified GTA VI intervals are recorded,
 # and at most capture.max_recordings at once.
@@ -102,3 +162,6 @@ display = "xQc"
 [[channels]]
 login = "stableronaldo"
 display = "stableronaldo"
+[[channels]]
+login = "muvaellaivy"
+display = "MuvaEllaIvy"
