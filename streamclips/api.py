@@ -1,0 +1,588 @@
+"""JSON API for the review site's app (web/, built into webui/): one data function per page, and
+the actions. web.py routes /api/* here through route().
+
+Everything returns plain dicts. The classic HTML pages (/classic) still render from their own
+code in web.py, postdesk.py and streamerdesk.py until they are removed. /api/posts,
+/api/posts/<id>, /api/feedback and /api/status keep the shapes scripts and agents already use;
+the app's extra fields are additions.
+"""
+
+from __future__ import annotations
+
+import json
+import time
+import urllib.parse
+from datetime import datetime
+from pathlib import Path
+
+from . import control, db, eligibility, instagram, layout, postdesk, posts, streamerdesk, taste, topclips
+
+SOURCE = "dorian"  # who acts through the app: the owner, as the classic forms record it
+LIST_KEYS = postdesk.FILTER_KEYS  # status, channel, sort
+REVIEW_STATUSES = ["ready", "queued", "processing", "deferred", "media_ready", "detected", "excluded", "failed"]
+_jl, _q = postdesk._jl, postdesk._q
+
+
+def _filters(q: dict) -> dict:
+    """List filters from a query or a JSON body, as postdesk expects them ({key: [value]})."""
+    out = {}
+    for k in LIST_KEYS:
+        v = _q(q, k)
+        if v:
+            out[k] = [v]
+    return out
+
+
+def _chat(d: Path, app, n: int = 50) -> list[dict]:
+    try:
+        ex = json.loads((d / "chat.json").read_text()).get("excerpt", [])
+    except (OSError, json.JSONDecodeError, AttributeError):
+        return []
+    return [{"t": m.get("t"), "time": app.ts(m.get("t"), "%H:%M:%S"), "name": m.get("n", ""), "text": m.get("m", "")}
+            for m in ex[-n:]]
+
+
+def _evidence(d: Path, prefix: str = "") -> dict:
+    return _jl((d / f"{prefix}evidence.json").read_text() if (d / f"{prefix}evidence.json").exists() else "", {})
+
+
+def _tag_lists(ticked: set[str] = frozenset()) -> dict:
+    return {"good": [{"key": k, "label": t} for k, t in taste.TAGS_GOOD],
+            "bad": [{"key": k, "label": t} for k, t in taste.TAGS_BAD], "ticked": sorted(ticked)}
+
+
+def _review_json(r) -> dict:
+    tags = _jl(r["reasons"], [])
+    return {"t": r["t"], "verdict": r["verdict"], "label": postdesk.VERDICT_LABEL.get(r["verdict"], r["verdict"]),
+            "badge": postdesk.VERDICT_BADGE.get(r["verdict"], r["verdict"]), "tags": tags,
+            "text": taste.tag_text(tags, r["note"] or ""), "page": r["page"] or "review"}
+
+
+def _warnings(conn) -> list[dict]:
+    out = []
+    err = db.meta_get(conn, "posts_llm_error")
+    if isinstance(err, dict):
+        out.append({"kind": "caption_model", "title": "Caption model", "text": err.get("error", "")})
+    ig = db.meta_get(conn, "instagram_error")
+    if isinstance(ig, dict):
+        out.append({"kind": "instagram", "title": "Instagram", "text": ig.get("error", ""), "clip": ig.get("candidate")})
+    return out
+
+
+# -- posts ---------------------------------------------------------------------------------
+def post_counts(conn, q: dict) -> dict[str, int]:
+    """Clips per status tab, with the same rules (and streamer filter) as the list itself."""
+    out = {}
+    for key, _ in postdesk.STATUS_TABS:
+        sql, args = postdesk._list_sql({**_filters(q), "status": [key]}, "COUNT(*)")
+        out[key] = conn.execute(sql.split(" ORDER BY ")[0], args).fetchone()[0]
+    return out
+
+
+def posts_list(app, q: dict) -> dict:
+    """The Posts list: the clips (post_json, plus list extras), tab counts and filter choices."""
+    conn = app.conn()
+    limit = min(200, int(_q(q, "limit", "60") or 60))
+    offset = int(_q(q, "offset", "0") or 0)
+    lq = _filters(q)
+    rows = postdesk.list_rows(conn, lq, limit, offset)
+    items = []
+    for r in rows:
+        p = conn.execute("SELECT * FROM posts WHERE candidate_id=?", (r["id"],)).fetchone()
+        it = postdesk.post_json(app, r, p)
+        it.update(signal=postdesk._signal(r), verdict=r["r_verdict"],
+                  status_label=postdesk.STATUS_LABEL.get(r["p_status"], r["p_status"]))
+        items.append(it)
+    logins = [r[0] for r in conn.execute("SELECT DISTINCT login FROM candidates WHERE status='ready' ORDER BY login")]
+    return {"items": items, "count": len(items), "offset": offset, "more": len(rows) == limit,
+            "counts": post_counts(conn, lq), "logins": logins,
+            "tabs": [{"key": k, "label": t} for k, t in postdesk.STATUS_TABS],
+            "sorts": [{"key": k, "label": t} for k, t in postdesk.SORTS],
+            "filters": {"status": _q(q, "status", "review"), "channel": _q(q, "channel"), "sort": _q(q, "sort", "score")}}
+
+
+def _posting(app, p) -> list[dict]:
+    """Per platform: posted (by hand or automatically), publishing, failed, or not yet."""
+    out = []
+    for k, label in postdesk.PLATFORMS:
+        e = instagram.ig_entry(p["posted"]) if k == "instagram" else _jl(p["posted"], {}).get(k)
+        state = (e or {}).get("state", "done") if e else None
+        out.append({"key": k, "label": label, "state": state, "url": (e or {}).get("url") or "",
+                    "auto": (e or {}).get("by") == "auto", "at": (e or {}).get("at"), "error": (e or {}).get("error", "")})
+    return out
+
+
+def _post_actions(c, p) -> list[str]:
+    """What the clip page offers, by status (as the classic page did)."""
+    purged = bool(c["purged_at"])
+    if p is None:
+        return ["draft_now", "reject"]
+    st = p["status"]
+    if st in ("drafting", "regen"):
+        return []
+    out = []
+    if st in ("draft", "auto_picked", "rejected") and not purged:
+        out.append("approve")
+    out.append("save")
+    if st in ("draft", "approved", "auto_picked"):
+        out.append("reject")
+    if st in ("approved", "auto_picked") and not purged:
+        out.append("unplan")
+    if st in posts.PLANNED and "done" not in _jl(p["posted"], {}):
+        out.append("done")
+    out += ["regen", "feedback"]
+    return out
+
+
+def post_detail(app, cid: str, q: dict | None = None) -> dict | None:
+    """One clip for the clip page: postdesk.api_get plus its place in the list, tags, chat,
+    history, posting state and what can be done with it."""
+    out = postdesk.api_get(app, cid)
+    if out is None:
+        return None
+    conn = app.conn()
+    cfg, pc = app.cfg, app.cfg["posts"]
+    c = conn.execute("SELECT * FROM candidates WHERE id=?", (cid,)).fetchone()
+    p = conn.execute("SELECT * FROM posts WHERE candidate_id=?", (cid,)).fetchone()
+    lq = _filters(q or {})
+    prev, nxt, pos, total = postdesk.neighbors(conn, lq, cid)
+    last = taste.latest_review(conn, cid)
+    history = [{"t": r["t"], "text": f"{r['source'] or ''} {r['kind']}: " + (
+                    f"{r['before']!r} -> {r['after']!r}" if r["kind"] == "edit" else
+                    ", ".join([*(taste.REASON_LABEL.get(x, x) for x in _jl(r["reasons"], [])), *([r["text"]] if r["text"] else [])]))}
+               for r in conn.execute("SELECT * FROM post_feedback WHERE candidate_id=? ORDER BY t DESC LIMIT 10", (cid,))]
+    for r in conn.execute("SELECT * FROM reviews WHERE kind='candidate' AND target_id=? ORDER BY t DESC LIMIT 10", (cid,)):
+        rv = _review_json(r)
+        where = "Posts" if r["page"] == "posts" else "Pilot review"
+        history.append({"t": r["t"], "text": f"{rv['badge']} on {where}" + (f": {rv['text']}" if rv["text"] else "")})
+    history.sort(key=lambda x: -x["t"])
+    f = postdesk._files(app, c)
+    out.update({
+        "nav": {"prev": prev, "next": nxt, "pos": pos, "total": total, "label": postdesk.filter_label(lq)},
+        "tags": {**_tag_lists(set(_jl(last["reasons"], [])) if last else set()),
+                 "last": _review_json(last) if last else None},
+        "chat": _chat(Path(c["dir"]), app),
+        "history": history[:12],
+        "posting": _posting(app, p) if p is not None else [],
+        "done": bool(p is not None and "done" in _jl(p["posted"], {})),
+        "done_at": (_jl(p["posted"], {}).get("done") or {}).get("at") if p is not None else None,
+        "instagram_ready": instagram.ready(cfg),
+        "limits": {"max_caption_chars": int(pc["max_caption_chars"]), "max_tags": int(pc["max_tags"])},
+        "credit": pc["credit"].format(login=c["login"]) if pc.get("credit") else "",
+        "download_name": f["name"],
+        "purge_label": postdesk.PURGE_LABEL.get(c["purge_note"] or "", c["purge_note"] or "clean-up") if c["purged_at"] else "",
+        "purged_at": c["purged_at"],
+        "status_label": postdesk.STATUS_LABEL.get(p["status"] if p is not None else None, p["status"] if p is not None else None),
+        "actions": _post_actions(c, p),
+        "lookback_h": pc["lookback_h"],
+        "status_by_label": (p["status_by"] or "") if p is not None else "",
+    })
+    return out
+
+
+def post_action(app, cid: str, body: dict) -> tuple[int, dict]:
+    """Apply one clip-page action. With `filters`, `next` is the clip to open after Approve,
+    Reject or Done, worked out before the action as the classic page did."""
+    conn = app.conn()
+    filt = body.get("filters") if isinstance(body.get("filters"), dict) else {}
+    lq = _filters(filt)
+    action = _q(body, "action")
+    nxt = postdesk.next_after(conn, lq, cid) if action in postdesk.MOVE_ON else None
+    ok, msg = postdesk.handle_action(app, cid, body, str(body.get("source") or "api")[:40])
+    return (200 if ok else 400), {"ok": ok, "message": msg, "next": nxt, "post": post_detail(app, cid, filt)}
+
+
+# -- today and queue --------------------------------------------------------------------------
+def today(app) -> dict:
+    """The home screen: today's posting plan, what waits for you, who records, health, warnings."""
+    from .web import status_json
+
+    conn = app.conn()
+    pc = app.cfg["posts"]
+    day = datetime.now(app.tz).strftime("%Y-%m-%d")
+    counts = post_counts(conn, {})
+    planned = []
+    for r in conn.execute("SELECT p.*, c.dir, c.id AS cid, c.login AS c_login FROM posts p JOIN candidates c ON "
+                          "c.id=p.candidate_id WHERE p.plan_day=? AND p.status IN ('approved','auto_picked','posted') "
+                          "ORDER BY p.slot", (day,)):
+        f = postdesk._files(app, {"dir": r["dir"], "login": r["c_login"], "id": r["cid"]})
+        planned.append({"id": r["cid"], "login": r["c_login"], "slot": r["slot"], "status": r["status"],
+                        "status_label": postdesk.STATUS_LABEL.get(r["status"], r["status"]), "thumb": f["thumb"],
+                        "caption": r["caption"] or "", "done": "done" in _jl(r["posted"], {})})
+    st = status_json(app, conn)
+    recording = [{"login": ch["login"], "state": ch["state"], "label": streamerdesk.STATE_LABEL.get(ch["state"], ch["state"]),
+                  "viewers": ch["viewers"]} for ch in st["channels"] if ch["desired"]]
+    live = [{"login": ch["login"], "state": ch["state"], "label": streamerdesk.STATE_LABEL.get(ch["state"], ch["state"]),
+             "viewers": ch["viewers"]} for ch in st["channels"] if ch["state"] in ("waiting_capacity", "eligible")]
+    since = time.time() - 86400
+    made = conn.execute("SELECT COUNT(*) FROM candidates WHERE status='ready' AND preset='short' AND created_at>?",
+                        (since,)).fetchone()[0]
+    return {
+        "day": day, "now": time.time(),
+        "plan": {"count": len(planned), "min": int(pc["min_per_day"]), "max": int(pc["max_per_day"]),
+                 "slots": list(pc["slots"]), "autopick_at": pc["autopick_at"], "items": planned},
+        "counts": counts, "clips_24h": made,
+        "recording": recording, "waiting": live, "slots": int(app.cfg["capture"]["max_recordings"]),
+        "health": {"services": {k: (v is not None and v < 120) for k, v in st["heartbeats_age_s"].items()},
+                   "twitch_auth": bool(st["auth"].get("ok"))},
+        "warnings": _warnings(conn), "disk": st["disk"], "run": st["run"], "run_days": app.cfg["run"]["days"],
+    }
+
+
+def queue(app) -> dict:
+    """The posting plan: approved, auto-picked and posted clips not yet Done, by day and slot."""
+    conn = app.conn()
+    pc = app.cfg["posts"]
+    today_s = datetime.now(app.tz).strftime("%Y-%m-%d")
+    now_hm = datetime.now(app.tz).strftime("%H:%M")
+    rows = conn.execute(
+        "SELECT p.*, c.dir, c.login AS c_login, c.id AS cid FROM posts p JOIN candidates c ON c.id=p.candidate_id "
+        "WHERE p.status IN ('approved','auto_picked','posted') AND c.purged_at IS NULL ORDER BY p.plan_day, p.slot").fetchall()
+    days: dict[str, list] = {}
+    for r in rows:
+        posted = _jl(r["posted"], {})
+        if "done" in posted:
+            continue
+        f = postdesk._files(app, {"dir": r["dir"], "login": r["c_login"], "id": r["cid"]})
+        states = []
+        for k, lbl in postdesk.PLATFORMS:
+            e = instagram.ig_entry(r["posted"]) if k == "instagram" else posted.get(k)
+            if e:
+                s = e.get("state", "done")
+                states.append(f"{lbl} {'posted' if s == 'done' else s}")
+        day = r["plan_day"] or "unplanned"
+        days.setdefault(day, []).append({
+            "id": r["cid"], "login": r["c_login"], "slot": r["slot"] or "", "status": r["status"],
+            "status_label": postdesk.STATUS_LABEL.get(r["status"], r["status"]), "states": states,
+            "thumb": f["thumb"], "video": f["video"], "download_name": f["name"],
+            "text": posts.compose(r["caption"] or "", _jl(r["hashtags"], []), r["c_login"], pc),
+            "due": day < today_s or (day == today_s and (r["slot"] or "") <= now_hm)})
+    n_done = conn.execute("SELECT COUNT(*) FROM posts WHERE status='posted' AND status_at>?",
+                          (time.time() - 7 * 86400,)).fetchone()[0]
+    return {"days": [{"day": d, "label": "Today" if d == today_s else d, "items": days[d]} for d in sorted(days)],
+            "done_7d": n_done, "min_per_day": int(pc["min_per_day"]), "max_per_day": int(pc["max_per_day"]),
+            "slots": list(pc["slots"]), "autopick_at": pc["autopick_at"]}
+
+
+def queue_done(app, body: dict) -> tuple[int, dict]:
+    ids = body.get("ids") if isinstance(body.get("ids"), list) else []
+    results = []
+    for cid in [str(x) for x in ids][:100]:
+        ok, msg = postdesk.handle_action(app, cid, {"action": "done"}, str(body.get("source") or SOURCE)[:40])
+        results.append({"id": cid, "ok": ok, "message": msg})
+    return 200, {"ok": all(r["ok"] for r in results), "results": results}
+
+
+# -- streamers ------------------------------------------------------------------------------
+def streamers(app) -> dict:
+    """The Streamers page: who records, who waits, the owner's controls and what feedback does."""
+    conn = app.conn()
+    cfg = app.cfg
+    now = time.time()
+    rows = conn.execute("SELECT * FROM channels WHERE enabled=1 ORDER BY cfg_order").fetchall()
+    prefs = control.load(conn)
+    tab = taste.table(conn, cfg)
+    run = db.active_run(conn)
+    cov = eligibility.coverage_since(conn, run["started_at"] if run else now - 86400, now)
+    clips = {r[0]: r[1] for r in conn.execute(
+        "SELECT login, COUNT(*) FROM candidates WHERE status='ready' AND preset='short' AND created_at>? GROUP BY login",
+        (now - 86400,))}
+    recording = [r["login"] for r in rows if r["desired_capture"]]
+    meas = layout.latest(conn)
+    asked = {r["login"]: r["reason"] for r in conn.execute("SELECT login, reason FROM layout_requests")}
+    base = int(cfg["budget"]["per_channel_per_hour"])
+    floor = float(cfg["taste"]["backfill_min_factor"])
+    out = []
+    for r in rows:
+        login = r["login"]
+        p = prefs.get(login, {})
+        t = tab.get(login, {"approved": 0, "rejected": 0, "factor": 1.0})
+        state = r["state"] or ""
+        budget = taste.channel_budget(base, t["factor"])
+        picked = bool(p.get("swap_in") and p["swap_in"] == r["stream_id"])
+        skipped = bool(p.get("skip") and p["skip"] == r["stream_id"])
+        m = meas.get(login)
+        frame = app.media_url(Path(m["frame"])) if m and m.get("frame") and Path(m["frame"]).exists() else None
+        out.append({
+            "login": login, "name": r["resolved_name"] or r["display"] or login, "state": state,
+            "state_label": streamerdesk.STATE_LABEL.get(state, state),
+            "tone": "on" if state in ("recording", "starting") else "wait" if state == "waiting_capacity" else "",
+            "live": bool(r["live"]), "viewers": r["viewers"] or 0, "title": (r["title"] or "") if r["live"] else "",
+            "mode": p.get("mode") or "auto", "picked": picked, "skipped": skipped,
+            "covered_s": cov.get(login, 0), "clips_24h": clips.get(login, 0),
+            "taste": {"approved": t["approved"], "rejected": t["rejected"], "factor": t["factor"], "budget": budget,
+                      "text": (f"You judged {t['approved']} good, {t['rejected']} bad: up to {budget} clips an hour"
+                               f"{'' if t['factor'] >= floor else ', no extra clips when the GPU is idle'}"
+                               f"{', more recording time' if t['factor'] > 1 else ', less recording time' if t['factor'] < 1 else ''}")},
+            "cam": streamerdesk.cam_text(cfg, login, m, now), "frame": frame, "asked": asked.get(login),
+            "actions": {"swap": [o for o in recording if o != login] if state == "waiting_capacity" else [],
+                        "skip": state in ("recording", "starting"), "clear": picked or skipped,
+                        "measure": state in ("recording", "starting")},
+        })
+    s = taste.summary(conn)
+
+    def top(counter) -> list[dict]:
+        return [{"key": k, "label": taste.TAG_LABEL.get(k, k), "n": n} for k, n in counter.most_common(6)]
+
+    return {"streamers": out, "slots": int(cfg["capture"]["max_recordings"]), "used": len(recording),
+            "poll_s": int(cfg["twitch"]["poll_interval_s"]),
+            "modes": [{"key": k, "label": v} for k, v in control.MODES],
+            "learned": {"n_good": s["n_good"], "n_bad": s["n_bad"], "good": top(s["good"]), "bad": top(s["bad"])}}
+
+
+def streamer_action(app, body: dict) -> tuple[int, dict]:
+    ok, msg = streamerdesk.handle(app, body, str(body.get("source") or SOURCE)[:40])
+    return (200 if ok else 400), {"ok": ok, "message": msg}
+
+
+# -- status ---------------------------------------------------------------------------------
+def status(app) -> dict:
+    from .web import status_json
+
+    conn = app.conn()
+    st = status_json(app, conn)
+    st["events"] = [{"t": e["t"], "time": app.ts(e["t"]), "login": e["login"] or "", "kind": e["kind"],
+                     "detail": (e["detail"] or "")[:300]}
+                    for e in conn.execute("SELECT * FROM events ORDER BY id DESC LIMIT 25")]
+    st["run_days"] = app.cfg["run"]["days"]
+    st["timezone"] = app.cfg["run"]["timezone"]
+    for ch in st["channels"]:
+        ch["label"] = streamerdesk.STATE_LABEL.get(ch["state"], ch["state"])
+    return st
+
+
+# -- pilot review ------------------------------------------------------------------------------
+def _dur(c) -> float:
+    return ((c["refined_end"] or c["clamp_end"] or c["src_end"] or 0)
+            - (c["refined_start"] or c["clamp_start"] or c["src_start"] or 0))
+
+
+def _cand_card(app, c, rated: dict) -> dict:
+    prefix = "" if c["preset"] == "short" else f"{c['preset']}_"
+    return {"id": c["id"], "login": c["login"], "status": c["status"], "preset": c["preset"],
+            "thumb": app.media_url(Path(c["dir"]) / f"{prefix}thumb.jpg") if c["status"] == "ready" and c["dir"] else "",
+            "media_onset": c["media_onset"], "duration_s": round(_dur(c), 1), "peak_ratio": c["peak_ratio"],
+            "verdict": rated.get(c["id"]), "badge": postdesk.VERDICT_BADGE.get(rated.get(c["id"]), rated.get(c["id"]))}
+
+
+def review(app, q: dict) -> dict:
+    """Pilot review: today's random review set and all candidates by status and streamer."""
+    from .web import run_day
+
+    conn = app.conn()
+    status_ = _q(q, "status", "ready")
+    login = _q(q, "channel")
+    run, day = run_day(conn)
+    rated = {r["target_id"]: r["verdict"] for r in conn.execute(
+        "SELECT target_id, verdict FROM reviews WHERE kind='candidate' ORDER BY t")}
+    sql, args = "SELECT * FROM candidates WHERE status=?", [status_]
+    if login:
+        sql += " AND login=?"
+        args.append(login)
+    cands = conn.execute(sql + " ORDER BY created_at DESC LIMIT 120", args).fetchall()
+    sample = None
+    if run and day:
+        samp = conn.execute("SELECT * FROM candidates WHERE daily_sample=? AND run_id=? ORDER BY media_onset",
+                            (day, run["run_id"])).fetchall()
+        sample = {"day": day, "done": sum(1 for c in samp if c["id"] in rated), "total": len(samp),
+                  "items": [_cand_card(app, c, rated) for c in samp]}
+    return {"sample": sample, "items": [_cand_card(app, c, rated) for c in cands], "statuses": REVIEW_STATUSES,
+            "logins": [r[0] for r in conn.execute("SELECT DISTINCT login FROM candidates ORDER BY login")],
+            "filters": {"status": status_, "channel": login}}
+
+
+def candidate(app, cid: str, q: dict | None = None) -> dict | None:
+    """The clip review page: video and files, rating history, transcript, chat and details."""
+    conn = app.conn()
+    c = conn.execute("SELECT * FROM candidates WHERE id=?", (cid,)).fetchone()
+    if c is None:
+        return None
+    d = Path(c["dir"]) if c["dir"] else Path("/nonexistent")
+    prefix = "" if c["preset"] == "short" else f"{c['preset']}_"
+    vid = d / f"{prefix}portrait.mp4"
+    files = None
+    if vid.exists():
+        files = {"video": app.media_url(vid), "clean": app.media_url(d / f"{prefix}portrait_clean.mp4"),
+                 "srt": app.media_url(d / f"{prefix}captions.srt"), "post_text": app.media_url(d / f"{prefix}post.txt"),
+                 "snippet": app.media_url(d / "snippet.mp4"), "thumb": app.media_url(d / f"{prefix}thumb.jpg")}
+    prev = conn.execute("SELECT * FROM reviews WHERE target_id=? AND kind='candidate' ORDER BY t DESC", (cid,)).fetchall()
+    login = _q(q or {}, "channel")
+    nxt = conn.execute("SELECT id FROM candidates WHERE status='ready' AND created_at<? AND (?='' OR login=?) "
+                       "ORDER BY created_at DESC LIMIT 1", (c["created_at"], login, login)).fetchone()
+    newer = conn.execute("SELECT id FROM candidates WHERE status='ready' AND created_at>? AND (?='' OR login=?) "
+                         "ORDER BY created_at ASC LIMIT 1", (c["created_at"], login, login)).fetchone()
+    tw = topclips.info(c)
+    made = ([("Twitch top clip", f"\"{tw.get('title', '')}\", {tw.get('views', 0)} views, rank {tw.get('rank')}, "
+                                 f"clipped by {tw.get('clipped_by') or 'a viewer'}: {tw.get('url', '')}")] if tw else
+            [("Chat onset / peak / end", f"{app.ts(c['chat_onset'])} / {app.ts(c['chat_peak'])} / {app.ts(c['chat_end'])}"),
+             ("Peak", f"x{c['peak_ratio']} ({c['peak_capped']} msgs, {c['peak_unique']} chatters; baseline "
+                      f"{c['baseline_capped'] or 0:.1f} / {c['baseline_unique'] or 0:.1f})"),
+             ("Chat to video offset", f"{c['latency_offset'] or 0:.1f}s")])
+    details = [("Channel", c["login"]), ("Status", f"{c['status']} {c['status_reason'] or ''}".strip()), ("Preset", c["preset"]),
+               *made,
+               ("Original source", f"{app.ts(c['src_start'])} to {app.ts(c['src_end'])}"),
+               ("Clamped", f"{app.ts(c['clamp_start'])} to {app.ts(c['clamp_end'])}"),
+               ("Refined", f"{app.ts(c['refined_start'])} to {app.ts(c['refined_end'])}"),
+               ("Flags", c["flags"] or ""), ("Run / config / revision", f"{c['run_id']} / {c['config_hash']} / {c['revision']}"),
+               ("Timing", f"extract {c['extract_s']}s, ASR {c['asr_s']}s, render {c['render_s']}s, "
+                          f"ready {((c['ready_at'] or 0) - (c['created_at'] or 0)):.0f}s after detection"),
+               ("Error", c["error"] or "")]
+    ev = _evidence(d, prefix)
+    return {
+        "id": c["id"], "login": c["login"], "status": c["status"], "status_reason": c["status_reason"] or "",
+        "preset": c["preset"], "media_onset": c["media_onset"], "duration_s": round(_dur(c), 1),
+        "files": files, "purged_at": c["purged_at"], "purge_note": c["purge_note"] or "",
+        "transcript": ev.get("transcript", ""), "caption_text": ev.get("caption_text", ""),
+        "chat": _chat(d, app), "reviews": [_review_json(r) for r in prev],
+        "tags": _tag_lists(set(_jl(prev[0]["reasons"], [])) if prev else set()),
+        "next": nxt["id"] if nxt else None, "newer": newer["id"] if newer else None,
+        "story": bool(c["preset"] == "short" and c["snippet_t0"] and not topclips.is_top(c)),
+        "has_post": conn.execute("SELECT 1 FROM posts WHERE candidate_id=?", (cid,)).fetchone() is not None,
+        "details": [{"label": k, "value": str(v)} for k, v in details], "opened_at": time.time(),
+    }
+
+
+def save_review(app, target: str, kind: str, verdict: str, reasons: list, note: str, opened: float | None) -> bool:
+    """One rating from the pilot review (kind 'candidate') or the miss check (kind 'eval');
+    shared by the classic forms and the app."""
+    conn = app.conn()
+    if verdict not in ("accept", "reject", "unsure", "missed", "nothing"):
+        return False
+    seconds = round(time.time() - opened, 1) if opened else None
+    reasons = [str(x) for x in (reasons if isinstance(reasons, list) else [reasons] if reasons else [])]
+    if kind == "candidate":
+        taste.save_review(conn, target, verdict, reasons, note or "", "review", seconds)
+        row = conn.execute("SELECT login FROM candidates WHERE id=?", (target,)).fetchone()
+        if row:  # ratings count toward the streamer's taste too
+            taste.rescore(conn, app.cfg, row["login"])
+    else:
+        conn.execute("INSERT INTO reviews(target_id,kind,t,verdict,reasons,note,seconds,page) VALUES(?,?,?,?,?,?,?,?)",
+                     (target, kind, time.time(), verdict, json.dumps(reasons), (note or "")[:2000], seconds, "review"))
+    return True
+
+
+def candidate_review(app, cid: str, body: dict) -> tuple[int, dict]:
+    if app.conn().execute("SELECT 1 FROM candidates WHERE id=?", (cid,)).fetchone() is None:
+        return 404, {"ok": False, "message": "no such clip"}
+    verdict = _q(body, "verdict")
+    if verdict not in dict(taste.VERDICTS):
+        return 400, {"ok": False, "message": "unknown verdict"}
+    tags = body.get("tags") if isinstance(body.get("tags"), list) else []
+    save_review(app, cid, "candidate", verdict, tags, _q(body, "note"), float(body.get("opened_at") or 0) or None)
+    return 200, {"ok": True, "message": postdesk.VERDICT_LABEL.get(verdict, verdict),
+                 "candidate": candidate(app, cid, body.get("filters") if isinstance(body.get("filters"), dict) else {})}
+
+
+def story(app, cid: str) -> tuple[int, dict]:
+    from .worker import Worker
+
+    w = Worker.__new__(Worker)
+    w.cfg, w.conn = app.cfg, app.conn()
+    try:
+        new_id = w.enqueue_story(cid)
+    except ValueError as exc:
+        return 400, {"ok": False, "message": str(exc)}
+    db.event(app.conn(), "story_requested", detail={"parent": cid})
+    return 200, {"ok": True, "message": "story version queued", "id": new_id}
+
+
+# -- miss check -----------------------------------------------------------------------------
+def evals(app) -> dict:
+    conn = app.conn()
+    rated = {r["target_id"]: r["verdict"] for r in conn.execute(
+        "SELECT target_id, verdict FROM reviews WHERE kind='eval' ORDER BY t")}
+    rows = conn.execute("SELECT * FROM eval_windows WHERE COALESCE(status,'')<>'removed' ORDER BY created_at DESC LIMIT 100")
+    items = [{"id": e["id"], "login": e["login"], "t_start": e["t_start"], "time": app.ts(e["t_start"]),
+              "verdict": rated.get(e["id"])} for e in rows]
+    return {"items": items, "rated": sum(1 for i in items if i["verdict"]), "timezone": app.cfg["run"]["timezone"]}
+
+
+def eval_detail(app, eid: str) -> dict | None:
+    conn = app.conn()
+    e = conn.execute("SELECT * FROM eval_windows WHERE id=?", (eid,)).fetchone()
+    if e is None:
+        return None
+    vid = Path(e["dir"]) / "window.mp4" if e["dir"] else None
+    last = conn.execute("SELECT * FROM reviews WHERE kind='eval' AND target_id=? ORDER BY t DESC LIMIT 1", (eid,)).fetchone()
+    nxt = conn.execute("SELECT e.id FROM eval_windows e WHERE COALESCE(e.status,'')<>'removed' AND e.id<>? AND NOT EXISTS "
+                       "(SELECT 1 FROM reviews r WHERE r.kind='eval' AND r.target_id=e.id) ORDER BY e.created_at DESC LIMIT 1",
+                       (eid,)).fetchone()
+    return {"id": e["id"], "login": e["login"], "t_start": e["t_start"], "time": app.ts(e["t_start"]),
+            "video": app.media_url(vid) if vid and vid.exists() else None, "rule": e["sample_rule"] or "",
+            "last": {"verdict": last["verdict"], "note": last["note"] or "", "t": last["t"]} if last else None,
+            "next": nxt["id"] if nxt else None, "opened_at": time.time()}
+
+
+def eval_review(app, eid: str, body: dict) -> tuple[int, dict]:
+    if app.conn().execute("SELECT 1 FROM eval_windows WHERE id=?", (eid,)).fetchone() is None:
+        return 404, {"ok": False, "message": "no such window"}
+    verdict = _q(body, "verdict")
+    if verdict not in ("missed", "nothing", "unsure"):
+        return 400, {"ok": False, "message": "unknown verdict"}
+    save_review(app, eid, "eval", verdict, [], _q(body, "note"), float(body.get("opened_at") or 0) or None)
+    return 200, {"ok": True, "message": "saved", "window": eval_detail(app, eid)}
+
+
+# -- reports --------------------------------------------------------------------------------
+def reports(app) -> dict:
+    root = app.reports_root
+    items = []
+    if root.exists():
+        for p in sorted(root.rglob("*"), reverse=True):
+            if p.is_file() and p.suffix in (".md", ".json", ".html"):
+                rel = p.relative_to(root).as_posix()
+                items.append({"path": rel, "folder": rel.rsplit("/", 1)[0] if "/" in rel else "", "name": p.name,
+                              "kind": p.suffix[1:], "size": p.stat().st_size, "mtime": p.stat().st_mtime,
+                              "url": "/reports/" + urllib.parse.quote(rel)})
+    return {"items": items}
+
+
+# -- routing --------------------------------------------------------------------------------
+def route(app, method: str, path: str, q: dict, body: dict | None = None) -> tuple[int, dict]:
+    """(HTTP status, JSON object) for /api/<...>. `q` is the parsed query string, `body` the
+    parsed JSON body of a POST."""
+    body = body or {}
+    parts = [urllib.parse.unquote(x) for x in path[len("/api/"):].strip("/").split("/")]
+    head, rest = parts[0], parts[1:]
+    if method == "GET":
+        if head == "today" and not rest:
+            return 200, today(app)
+        if head == "status" and not rest:
+            return 200, status(app)
+        if head == "posts" and not rest:
+            return 200, posts_list(app, q)
+        if head == "posts" and len(rest) == 1:
+            got = post_detail(app, rest[0], q)
+            return (200, got) if got else (404, {"error": "not found"})
+        if head == "feedback" and not rest:
+            return 200, postdesk.api_feedback(app, q)
+        if head == "queue" and not rest:
+            return 200, queue(app)
+        if head == "streamers" and not rest:
+            return 200, streamers(app)
+        if head == "review" and not rest:
+            return 200, review(app, q)
+        if head == "candidates" and len(rest) == 1:
+            got = candidate(app, rest[0], q)
+            return (200, got) if got else (404, {"error": "not found"})
+        if head == "eval" and not rest:
+            return 200, evals(app)
+        if head == "eval" and len(rest) == 1:
+            got = eval_detail(app, rest[0])
+            return (200, got) if got else (404, {"error": "not found"})
+        if head == "reports" and not rest:
+            return 200, reports(app)
+    elif method == "POST":
+        if head == "posts" and len(rest) == 1:
+            return post_action(app, rest[0], body)
+        if head == "queue" and rest == ["done"]:
+            return queue_done(app, body)
+        if head == "streamers" and not rest:
+            return streamer_action(app, body)
+        if head == "candidates" and len(rest) == 2 and rest[1] == "review":
+            return candidate_review(app, rest[0], body)
+        if head == "candidates" and len(rest) == 2 and rest[1] == "story":
+            return story(app, rest[0])
+        if head == "eval" and len(rest) == 2 and rest[1] == "review":
+            return eval_review(app, rest[0], body)
+    return 404, {"error": "not found"}
