@@ -183,6 +183,7 @@ const statusColor = computed(() => {
         <div class="min-w-0 space-y-5">
           <div class="flex flex-wrap items-center gap-2 text-sm">
             <UBadge :label="post.status_label || 'no draft'" :color="statusColor" variant="subtle" size="lg" />
+            <UBadge v-if="post.held" label="held back" color="neutral" variant="outline" size="lg" icon="i-lucide-archive" />
             <span v-if="post.plan_day && planned" class="text-muted">for {{ post.plan_day }} {{ post.slot || '' }}</span>
             <span v-if="post.status" class="text-xs text-dimmed">{{ post.status_by_label }}, {{ ago(post.status_at) }}</span>
           </div>
@@ -333,23 +334,18 @@ const statusColor = computed(() => {
     </PageBody>
 
     <!-- decisions, always in reach of a thumb -->
-    <div
-      v-if="post"
-      class="fixed inset-x-0 bottom-0 z-40 border-t border-default bg-default/90 pb-[env(safe-area-inset-bottom)] backdrop-blur lg:left-60"
-    >
-      <div class="mx-auto flex max-w-6xl gap-2 px-4 py-2.5">
-        <template v-if="drafting">
-          <UButton label="Refresh" icon="i-lucide-refresh-cw" color="neutral" variant="soft" size="lg" block @click="load()" />
-        </template>
-        <template v-else>
-          <UButton v-if="can('draft_now')" label="Draft now" icon="i-lucide-sparkles" size="lg" class="flex-1 justify-center" :loading="busy === 'draft_now'" @click="act('draft_now', {}, false)" />
-          <UButton v-if="can('reject')" label="Reject" icon="i-lucide-x" color="error" variant="soft" size="lg" class="flex-1 justify-center" :loading="busy === 'reject'" @click="act('reject')" />
-          <UButton v-if="can('unplan')" label="To drafts" icon="i-lucide-undo-2" color="neutral" variant="soft" size="lg" class="flex-1 justify-center" :loading="busy === 'unplan'" @click="act('unplan')" />
-          <UButton v-if="can('save')" label="Save" icon="i-lucide-save" color="neutral" variant="outline" size="lg" class="flex-1 justify-center" :loading="busy === 'save'" @click="act('save')" />
-          <UButton v-if="can('approve')" label="Approve" icon="i-lucide-check" color="success" size="lg" class="flex-1 justify-center" :loading="busy === 'approve'" @click="act('approve')" />
-          <UButton v-if="can('done')" label="Done" icon="i-lucide-circle-check" size="lg" class="flex-1 justify-center" :loading="busy === 'done'" @click="done" />
-        </template>
-      </div>
-    </div>
+    <ActionBar v-if="post">
+      <template v-if="drafting">
+        <UButton label="Refresh" icon="i-lucide-refresh-cw" color="neutral" variant="soft" size="lg" block @click="load()" />
+      </template>
+      <template v-else>
+        <UButton v-if="can('draft_now')" label="Draft now" icon="i-lucide-sparkles" size="lg" :loading="busy === 'draft_now'" @click="act('draft_now', {}, false)" />
+        <UButton v-if="can('reject')" label="Reject" icon="i-lucide-x" color="error" variant="soft" size="lg" :loading="busy === 'reject'" @click="act('reject')" />
+        <UButton v-if="can('unplan')" label="To drafts" icon="i-lucide-undo-2" color="neutral" variant="soft" size="lg" :loading="busy === 'unplan'" @click="act('unplan')" />
+        <UButton v-if="can('save')" label="Save" icon="i-lucide-save" color="neutral" variant="outline" size="lg" :loading="busy === 'save'" @click="act('save')" />
+        <UButton v-if="can('approve')" label="Approve" icon="i-lucide-check" color="success" size="lg" :loading="busy === 'approve'" @click="act('approve')" />
+        <UButton v-if="can('done')" label="Done" icon="i-lucide-circle-check" size="lg" :loading="busy === 'done'" @click="done" />
+      </template>
+    </ActionBar>
   </div>
 </template>

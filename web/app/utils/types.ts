@@ -50,7 +50,11 @@ export interface PostsList {
   tabs: Tag[]
   sorts: Tag[]
   filters: PostFilters
+  shortlist: Shortlist | null
 }
+
+/** The day's shortlist: only the best clips of each day wait for review. */
+export interface Shortlist { per_day: number }
 
 export interface PostDetail extends PostItem {
   transcript: string
@@ -72,6 +76,7 @@ export interface PostDetail extends PostItem {
   actions: string[]
   lookback_h: number
   status_by_label: string
+  held: boolean
 }
 
 export interface ActionResult { ok: boolean, message: string, next?: string | null }
@@ -89,6 +94,7 @@ export interface Today {
   plan: { count: number, min: number, max: number, slots: string[], autopick_at: string, items: PlanItem[] }
   counts: Record<string, number>
   clips_24h: number
+  shortlist: Shortlist | null
   recording: StreamState[]
   waiting: StreamState[]
   slots: number
