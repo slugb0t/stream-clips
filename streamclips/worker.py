@@ -18,7 +18,7 @@ import time
 from datetime import datetime
 from pathlib import Path
 
-from . import db, eligibility, media, render
+from . import caption_style, caption_text, db, eligibility, layout, media, render, speaker, taste, topclips
 from .asr import ASR
 from .captions import build_cues, write_ass, write_srt
 from .config import Config
@@ -165,11 +165,13 @@ class Worker:
         for f in ("raid", "giftbomb"):
             if f in flags:
                 return "deferred", f"flag_{f}", "deferred"
-        ch = self.conn.execute("SELECT COUNT(*) FROM candidates WHERE login=? AND queued_at>? AND preset='short'",
-                               (cand["login"], hour_ago)).fetchone()[0]
-        if ch >= int(b["per_channel_per_hour"]):
+        ch = self.conn.execute("SELECT COUNT(*) FROM candidates WHERE login=? AND queued_at>? AND preset='short' "
+                               "AND source IS NULL", (cand["login"], hour_ago)).fetchone()[0]
+        # The owner's taste scales each streamer's budget (taste.py): rejected often -> fewer clips.
+        if ch >= taste.channel_budget(int(b["per_channel_per_hour"]), taste.factor_for(self.conn, self.cfg, cand["login"])):
             return "deferred", "budget_channel_hour", "deferred"
-        gl = self.conn.execute("SELECT COUNT(*) FROM candidates WHERE queued_at>? AND preset='short'", (hour_ago,)).fetchone()[0]
+        gl = self.conn.execute("SELECT COUNT(*) FROM candidates WHERE queued_at>? AND preset='short' AND source IS NULL",
+                               (hour_ago,)).fetchone()[0]
         if gl >= int(b["global_per_hour"]):
             return "deferred", "budget_global_hour", "deferred"
         return "queued", None, "normal"
@@ -186,6 +188,9 @@ class Worker:
         rows = self.conn.execute(
             "SELECT * FROM candidates WHERE status='deferred' AND created_at>? AND status_reason LIKE 'budget_%' "
             "ORDER BY peak_ratio DESC", (cutoff,)).fetchall()
+        tab = taste.table(self.conn, self.cfg)
+        floor = float(self.cfg["taste"]["backfill_min_factor"])
+        rows = [r for r in rows if tab.get(r["login"], {}).get("factor", 1.0) >= floor]
         if rows:
             first = {}
             for r in rows:
@@ -214,6 +219,37 @@ class Worker:
             return Path(parent["dir"]) / "snippet.mp4"
         return Path(cand["dir"]) / "snippet.mp4"
 
+    def _streamer_words(self, cand, snippet: Path, words: list[dict], r_s: float, r_e: float, rcfg: dict, cdir: Path,
+                        prefix: str) -> tuple[list[dict], dict]:
+        """Words for the captions: the streamer's speech only (speaker.py). A failure keeps
+        every word, so captions never block a clip."""
+        scfg = dict(self.cfg["speaker"])
+        if scfg["mode"] == "off":
+            return words, {"mode": "off"}
+        # Per-channel lip threshold: how much this streamer's mouth moves while game characters
+        # talk (runs confirmed by the game's subtitles), learned from earlier clips.
+        key = f"speaker_lip_game:{cand['login']}"
+        history = db.meta_get(self.conn, key, []) or []
+        scfg["lip_motion_min"] = speaker.lip_threshold(history, scfg)
+        t0 = time.time()
+        try:
+            gate = speaker.filter_words(snippet, [w for w in words if w["end"] > r_s and w["start"] < r_e], rcfg, scfg)
+        except Exception as exc:  # noqa: BLE001
+            log.warning("%s: speaker filter failed, captioning every word: %s", cand["id"], exc)
+            return words, {"mode": scfg["mode"], "error": str(exc)[:300]}
+        (cdir / f"{prefix}speaker.json").write_text(json.dumps(gate["runs"], ensure_ascii=False))
+        learned = [r["lip_motion"] for r in gate["runs"] if r["reason"] == "game_subtitle"
+                   and r["lip_motion"] is not None and (r["face"] or 0) >= float(scfg["face_min"])]
+        if learned:
+            db.meta_set(self.conn, key, (history + learned)[-int(scfg["lip_history"]):])
+        dropped = [r for r in gate["runs"] if not r["keep"]]
+        return gate["kept"], {"mode": scfg["mode"], "lip_source": gate["lip_source"], "runs": len(gate["runs"]),
+                              "lip_threshold": round(scfg["lip_motion_min"], 4), "lip_history": len(history),
+                              "dropped_runs": len(dropped),
+                              "dropped_by": {k: sum(1 for r in dropped if r["reason"] == k)
+                                             for k in ("game_subtitle", "lips_still")},
+                              "speaker_s": round(time.time() - t0, 2)}
+
     def pipeline(self, cand) -> None:
         c = self.cfg["clip"]
         cdir = Path(cand["dir"])
@@ -225,8 +261,12 @@ class Worker:
         snip_len = cand["snippet_end"] - t0
         shift = float(c["refine_max_shift_s"])
         s_rel, e_rel = cand["clamp_start"] - t0, cand["clamp_end"] - t0
-        interval = self.conn.execute("SELECT * FROM eligible_intervals WHERE id=?", (cand["eligible_interval_id"],)).fetchone()
-        span = eligibility.verified_span(interval, self.margin)
+        if topclips.is_top(cand):  # a downloaded Twitch clip: all of it (Twitch's category says GTA VI)
+            interval, span = None, (t0, cand["snippet_end"])
+        else:
+            interval = self.conn.execute("SELECT * FROM eligible_intervals WHERE id=?",
+                                         (cand["eligible_interval_id"],)).fetchone()
+            span = eligibility.verified_span(interval, self.margin)
         lo = max(0.0, span[0] - t0)
         hi = min(snip_len, span[1] - t0)
 
@@ -258,16 +298,31 @@ class Worker:
         r_s = max(r_s, lo)
         dur = r_e - r_s
         words = [w for seg in tr["segments"] for w in seg["words"]]
-        rcfg = self.cfg.render_for(cand["login"])
-        cues = build_cues(words, r_s, r_e, rcfg["caption_max_words"], rcfg["caption_max_chars"], rcfg["caption_max_dur_s"])
-        geo = render.layout_geometry(rcfg)
+        # The webcam as last measured, checked against this clip's own frames (layout.py).
+        rcfg, layout_info = layout.render_settings(
+            self.conn, self.cfg, cand,
+            lambda box: layout.face_share_clip(snippet, r_s, r_e, box, self.cfg["speaker"]["face_model"],
+                                               int(self.cfg["layout"]["check_frames"])))
         prefix = "" if cand["preset"] == "short" else f"{cand['preset']}_"
+        cap_words, speaker_info = self._streamer_words(cand, snippet, words, r_s, r_e, rcfg, cdir, prefix)
+        cap_words = caption_text.clean_words(cap_words, rcfg)  # lingo fixes, masked profanity
+        cues = build_cues(cap_words, r_s, r_e, rcfg["caption_max_words"], rcfg["caption_max_chars"],
+                          rcfg["caption_max_dur_s"])
+        geo = render.layout_geometry(rcfg)
         srt = cdir / f"{prefix}captions.srt"
         ass = work / "captions.ass"
         write_srt(cues, srt)
-        credit = f"twitch.tv/{cand['login']}" if rcfg["credit"] else None
-        write_ass(cues, ass, rcfg["width"], rcfg["height"], rcfg["font"], rcfg["font_size"], geo["caption_y"], credit,
-                  geo["credit_y"], dur, rcfg["caption_uppercase"])
+        style = rcfg.get("caption_style", "classic")
+        if style in caption_style.STYLES:
+            pages = caption_style.build_pages(cap_words, r_s, r_e, caption_style.STYLES[style])
+            badge = ("twitch.tv/", cand["login"]) if rcfg["credit"] else None
+            caption_style.write_ass(pages, ass, rcfg["width"], rcfg["height"], style,
+                                    geo.get("styled_caption_y", geo["caption_y"]), badge, geo["badge_y"], dur)
+        else:
+            style = "classic"
+            credit = f"twitch.tv/{cand['login']}" if rcfg["credit"] else None
+            write_ass(cues, ass, rcfg["width"], rcfg["height"], rcfg["font"], rcfg["font_size"], geo["caption_y"],
+                      credit, geo["credit_y"], dur, rcfg["caption_uppercase"])
         shutil.copy(ass, cdir / f"{prefix}captions.ass")
         info = media.probe(snippet)
         fps = 30.0
@@ -299,20 +354,25 @@ class Worker:
                 "refined_start": refined_start, "refined_end": refined_end,
                 "snippet_t0": t0, "snippet_end": cand["snippet_end"],
             },
-            "eligibility": {"interval_id": interval["id"], "game_id": interval["game_id"], "first_obs": interval["first_obs"],
-                            "last_obs": interval["last_obs"], "closed": interval["closed"], "close_reason": interval["close_reason"],
-                            "verified_span": span},
+            "eligibility": ({"interval_id": interval["id"], "game_id": interval["game_id"], "first_obs": interval["first_obs"],
+                             "last_obs": interval["last_obs"], "closed": interval["closed"],
+                             "close_reason": interval["close_reason"], "verified_span": span} if interval else
+                            {"source": topclips.SOURCE, "twitch_clip": topclips.info(cand), "verified_span": span}),
             "detection": {"peak_ratio": cand["peak_ratio"], "peak_capped": cand["peak_capped"], "peak_unique": cand["peak_unique"],
                           "baseline_capped": cand["baseline_capped"], "baseline_unique": cand["baseline_unique"],
                           "flags": _flags(cand)},
             "asr": {k: tr[k] for k in ("model", "device", "compute_type", "asr_s", "load_s", "language")},
             "render": {**rinfo, "layout": rcfg.get("layout", rcfg["default_layout"]), "duration_s": round(dur, 2),
-                       "subtitle_version": 1},
+                       "subtitle_version": 3, "caption_style": style,
+                       "facecam": rcfg.get("facecam") if rcfg.get("layout") == "gameplay_facecam" else None,
+                       "facecam_height": rcfg.get("facecam_height"), "layout_from": layout_info},
+            "speaker": speaker_info,
             "files": {"portrait": out_cap.name, "clean": out_clean.name, "srt": srt.name, "snippet": str(snippet)},
             "rendered_at": time.time(),
         }
         (cdir / f"{prefix}meta.json").write_text(json.dumps(meta, indent=1))
         evidence = {"candidate_id": cand["id"], "channel": cand["login"], "transcript": clip_text,
+                    "caption_text": " ".join(w["word"].strip() for w in cap_words if r_s <= w["start"] < r_e),
                     "features": meta["detection"], "duration_s": round(dur, 2),
                     "pre_roll_s": round(cand["media_onset"] - refined_start, 2),
                     "post_peak_s": round(refined_end - cand["media_peak"], 2),
