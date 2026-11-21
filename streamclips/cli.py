@@ -202,6 +202,10 @@ def main(argv=None) -> int:
     sp.add_argument("candidate")
     sp = sub.add_parser("rerender", help="render a candidate again with the current settings")
     sp.add_argument("candidate")
+    sp = sub.add_parser("remove-streamer", help="delete everything of a streamer taken off [[channels]] (clips, "
+                                                "recordings, chat); keeps database rows for history")
+    sp.add_argument("login")
+    sp.add_argument("--dry-run", action="store_true")
     sp = sub.add_parser("topclips", help="make a few of the day's Twitch top clips into clips (topclips.py)")
     sp.add_argument("--if-due", action="store_true", help="only once a day, after topclips.daily_at (the timer)")
     sp.add_argument("--dry-run", action="store_true", help="show the picks; download and queue nothing")
@@ -312,6 +316,18 @@ def main(argv=None) -> int:
         conn = db.connect(cfg["paths"]["state_db"])
         db.init(conn)
         print(json.dumps(cleanup.run(conn, cfg, dry_run=args.dry_run)))
+    elif args.cmd == "remove-streamer":
+        from .cleanup import remove_streamer
+        conn = db.connect(cfg["paths"]["state_db"])
+        db.init(conn)
+        try:
+            st = remove_streamer(conn, cfg, args.login, dry_run=args.dry_run)
+        except ValueError as exc:
+            print(exc)
+            return 1
+        print(("would remove: " if args.dry_run else "removed: ") + json.dumps(st))
+        if st["in_progress"]:
+            print(f"{st['in_progress']} clip(s) still rendering: run this again when they finish")
     elif args.cmd == "topclips":
         from . import topclips
         from .chat import revision

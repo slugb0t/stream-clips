@@ -13,6 +13,7 @@ Approved and auto-picked clips keep their videos until they are Done. Clips in a
 review set, and clips rated on the Review page, keep everything until the run ends plus
 cleanup.keep_review_set_days (ratings given on the Posts page do not keep a clip). Webcam
 measurement frames (media_root/layouts) go after layout.keep_days, except each streamer's newest.
+A streamer taken off the list can be removed completely with remove_streamer().
 Runs with retention (clips-retention.timer, every 10 minutes).
 """
 
@@ -21,6 +22,7 @@ from __future__ import annotations
 import json
 import logging
 import os
+import shutil
 import time
 from pathlib import Path
 
@@ -170,6 +172,64 @@ def run(conn, cfg, dry_run: bool = False, now: float | None = None) -> dict:
     if not dry_run and (stats["clips"] or stats["bytes"]):
         db.event(conn, "cleanup", detail={k: v for k, v in stats.items() if k != "bytes"})
     return stats
+
+
+def _rmtree(d: Path, dry_run: bool) -> int:
+    """Delete a folder and everything in it; returns bytes (would be) freed."""
+    if not d.is_dir():
+        return 0
+    size = sum(f.stat().st_size for f in d.rglob("*") if f.is_file())
+    if not dry_run:
+        shutil.rmtree(d, ignore_errors=True)
+    return size
+
+
+def remove_streamer(conn, cfg, login: str, dry_run: bool = False) -> dict:
+    """Everything of a streamer the owner no longer wants (`clips remove-streamer`). Their clips
+    leave Posts, the queue, auto-picks, the review lists and the taste signal (database rows stay
+    with status 'removed', so pilot history and reports still add up). Deleted: their clip
+    folders, raw recording, chat archive, miss-check windows and webcam frames. Refused while
+    they are still in the config's channel list, which would bring them back."""
+    login = login.lower()
+    if login in cfg.channel_logins():
+        raise ValueError(f"{login} is still under [[channels]] in the config: remove them there first")
+    media = Path(cfg["paths"]["media_root"]).resolve()
+    now = time.time()
+    st = {"login": login, "clips": 0, "in_progress": 0, "posts": 0, "eval_windows": 0, "gb": 0.0}
+    freed = 0
+    for r in conn.execute("SELECT id, status, dir FROM candidates WHERE login=? AND status<>'removed'", (login,)).fetchall():
+        if r["status"] == "processing":  # the worker finishes it first; run again afterwards
+            st["in_progress"] += 1
+            continue
+        if r["dir"] and _inside(media / "candidates", Path(r["dir"])):
+            freed += _rmtree(Path(r["dir"]), dry_run)
+        if not dry_run:
+            conn.execute("UPDATE candidates SET status='removed', status_reason='streamer removed', "
+                         "purged_at=COALESCE(purged_at, ?), purge_note='streamer removed' WHERE id=?", (now, r["id"]))
+        st["clips"] += 1
+    open_posts = ("draft", "drafting", "regen", "approved", "auto_picked")
+    st["posts"] = conn.execute(f"SELECT COUNT(*) FROM posts WHERE login=? AND status IN ({','.join('?' * len(open_posts))})",
+                               (login, *open_posts)).fetchone()[0]
+    for r in conn.execute("SELECT id, dir FROM eval_windows WHERE login=? AND COALESCE(status,'')<>'removed'",
+                          (login,)).fetchall():
+        if r["dir"] and _inside(media, Path(r["dir"])):
+            freed += _rmtree(Path(r["dir"]), dry_run)
+        st["eval_windows"] += 1
+    for sub in ("raw", "chat", "layouts"):
+        d = media / sub / login
+        if _inside(media / sub, d):
+            freed += _rmtree(d, dry_run)
+    st["gb"] = round(freed / 1e9, 2)
+    if dry_run:
+        return st
+    conn.execute(f"UPDATE posts SET status='removed', status_by='owner', status_at=? WHERE login=? AND status IN "
+                 f"({','.join('?' * len(open_posts))})", (now, login, *open_posts))
+    conn.execute("UPDATE eval_windows SET status='removed' WHERE login=?", (login,))
+    conn.execute("UPDATE chunks SET deleted=1, deleted_at=? WHERE login=? AND deleted=0", (now, login))
+    conn.execute("UPDATE channels SET enabled=0, desired_capture=0 WHERE login=?", (login,))
+    conn.execute("DELETE FROM layout_requests WHERE login=?", (login,))
+    db.event(conn, "streamer_removed", login, st)
+    return st
 
 
 def purge_now(conn, cfg, cid: str, reason: str) -> int:

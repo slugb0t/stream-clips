@@ -168,8 +168,11 @@ def labeled(conn) -> dict[str, dict]:
     of the posting decision and the latest rating wins; a rating's tags also apply to an equal or
     later decision, and "Not sure" only adds tags."""
     out: dict[str, dict] = {}
+    removed = {r[0] for r in conn.execute("SELECT id FROM candidates WHERE status='removed'")}  # streamer removed
     for r in conn.execute("SELECT candidate_id, login, status, status_at FROM posts WHERE status IN ('approved','posted','rejected') "
                           "AND COALESCE(status_by,'') NOT IN ('model','auto')"):
+        if r["candidate_id"] in removed:
+            continue
         out[r["candidate_id"]] = {"good": r["status"] != "rejected", "t": r["status_at"] or 0, "login": r["login"],
                                   "tags": [], "note": ""}
     for r in conn.execute("SELECT candidate_id, t, reasons, text FROM post_feedback WHERE kind='reject' ORDER BY t"):
@@ -177,7 +180,7 @@ def labeled(conn) -> dict[str, dict]:
             out[r["candidate_id"]].update(tags=clean_tags(json.loads(r["reasons"] or "[]")), note=(r["text"] or "").strip())
     latest: dict = {}
     for r in conn.execute("SELECT r.*, c.login FROM reviews r JOIN candidates c ON c.id=r.target_id "
-                          "WHERE r.kind='candidate' ORDER BY r.t"):
+                          "WHERE r.kind='candidate' AND c.status<>'removed' ORDER BY r.t"):
         latest[r["target_id"]] = r
     for cid, r in latest.items():
         tags = clean_tags(json.loads(r["reasons"] or "[]"))
