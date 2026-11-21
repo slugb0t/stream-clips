@@ -168,7 +168,7 @@ DEFAULTS: dict[str, Any] = {
     },
     "retention": {
         "raw_quota_gb": 450,
-        "raw_max_age_h": 48,
+        "raw_max_age_h": 12,  # raw is read to cut each clip's source (minutes) and for miss-check windows (up to 8 h)
         "derived_quota_gb": 220,
     },
     # Clip video clean-up (runs with retention). Thumbnails, captions, transcripts and post text
@@ -176,7 +176,8 @@ DEFAULTS: dict[str, Any] = {
     "cleanup": {
         "enabled": True,
         "posted_after_h": 24,  # posted by the app (Instagram); "Done" on the post desk deletes at once
-        "rejected_after_h": 24,  # time to change your mind
+        "rejected_after_h": 1,  # time to change your mind; learning uses tags, notes and transcripts, which stay
+        "held_after_h": 24,  # drafts held back from the day's shortlist (posts.shortlist_per_day)
         "unreviewed_after_h": 72,  # never approved: drafts, clips without a draft, deferred, failed
         "source_after_h": 24,  # snippet.mp4 and portrait.prev.mp4, only needed to render again
         "keep_review_set_days": 7,  # the run's daily review set and reviewed clips stay this long after the run

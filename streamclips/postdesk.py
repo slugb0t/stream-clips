@@ -301,7 +301,7 @@ def list_page(app, q: dict) -> tuple[str, str]:
 
 # -- clip page ----------------------------------------------------------------------------
 PURGE_LABEL = {"done": "you marked it done", "posted": "it was posted", "rejected": "it was rejected",
-               "unreviewed": "it was never approved"}
+               "unreviewed": "it was never approved", "held_back": "it was held back from the day's best"}
 DID_LABEL = {"approve": "Approved", "reject": "Rejected", "done": "Done, video deleted"}
 MOVE_ON = tuple(DID_LABEL)  # actions after which the clip page moves on to the next clip in the list
 

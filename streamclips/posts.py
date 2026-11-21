@@ -166,7 +166,9 @@ def shortlist(conn, cfg: Config) -> list[str] | None:
     rows = [dict(r) for r in conn.execute(
         "SELECT p.candidate_id AS id, p.login, p.score, c.stream_id, c.media_onset, c.created_at FROM posts p "
         f"JOIN candidates c ON c.id=p.candidate_id WHERE p.status IN ({','.join('?' * len(SHORTLIST_STATUSES))}) "
-        "AND c.status='ready' AND c.created_at>?", (*SHORTLIST_STATUSES, time.time() - 7 * 86400))]
+        "AND c.status='ready' AND c.created_at>? "
+        "AND NOT (p.status IN ('draft','drafting','regen') AND c.purged_at IS NOT NULL)",  # no video left to review
+        (*SHORTLIST_STATUSES, time.time() - 7 * 86400))]
     return shortlist_pick(rows, per_day, int(pc.get("shortlist_per_streamer") or per_day),
                           float(pc.get("shortlist_moment_s") or 0), ZoneInfo(cfg["run"]["timezone"]))
 
