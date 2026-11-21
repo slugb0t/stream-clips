@@ -1,0 +1,9 @@
+[Unit]
+Description=Clips: start or stop recorders when the watch list changes
+
+[Path]
+PathChanged=/var/lib/clips/watchlist.stamp
+Unit=clips-recorders.service
+
+[Install]
+WantedBy=multi-user.target

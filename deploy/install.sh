@@ -12,7 +12,7 @@ REL=/opt/clips/releases/$REV
 
 ln -sfn "$REL" /opt/clips/current.new && mv -T /opt/clips/current.new /opt/clips/current
 install -m 0755 "$REL/deploy/clips" /usr/local/bin/clips
-install -m 0644 "$REL"/systemd/*.service "$REL"/systemd/*.timer /etc/systemd/system/
+install -m 0644 "$REL"/systemd/*.service "$REL"/systemd/*.timer "$REL"/systemd/*.path /etc/systemd/system/
 install -m 0640 -o root -g clips "$REL/deploy/clips.env" /etc/clips/clips.env
 systemctl daemon-reload
 
@@ -20,9 +20,13 @@ systemctl daemon-reload
 LOGINS=$(/usr/local/bin/clips status --json | /var/cache/clips/venv/bin/python -c 'import json,sys; print(" ".join(c["login"] for c in json.load(sys.stdin)["channels"]))')
 ACTIVE=$(/usr/local/bin/clips status --json | /var/cache/clips/venv/bin/python -c 'import json,sys; print(" ".join(c["login"] for c in json.load(sys.stdin)["channels"] if c["desired"]))')
 
-systemctl enable -q clips-monitor clips-chat clips-worker clips-web clips-posts clips-report.timer clips-retention.timer clips-backup-state.timer clips-topclips.timer
+systemctl enable -q clips-monitor clips-chat clips-worker clips-web clips-posts clips-report.timer clips-retention.timer clips-backup-state.timer clips-topclips.timer clips-recorders.path clips-recorders.timer
 systemctl restart clips-monitor clips-chat clips-worker clips-web clips-posts
-systemctl start clips-report.timer clips-retention.timer clips-backup-state.timer clips-topclips.timer
+systemctl start clips-report.timer clips-retention.timer clips-backup-state.timer clips-topclips.timer clips-recorders.timer
+# The review site writes this file when the watch list changes; clips-recorders.path then starts or
+# stops recorder units (deploy/recorders.sh).
+[ -e /var/lib/clips/watchlist.stamp ] || runuser -u clips -- touch /var/lib/clips/watchlist.stamp
+systemctl start clips-recorders.path
 for l in $LOGINS; do
   systemctl enable -q "clips-record@$l"
   if [[ " $ACTIVE " == *" $l "* ]] && [ "$RESTART_REC" != "--restart-recorders" ]; then
