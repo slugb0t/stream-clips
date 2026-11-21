@@ -108,6 +108,15 @@ DEFAULTS: dict[str, Any] = {
         "language": "en",
         "beam_size": 5,
         "unload_after_idle_s": 7200,
+        # Second pass without the voice filter, filling only the gaps the first left (asr.py):
+        # screaming and shouting over loud gameplay, which the filter drops.
+        "gap_fill": True,
+        "gap_fill_pad_s": 0.25,  # gaps start and end this far from what the first pass heard
+        "gap_fill_min_gap_s": 1.0,  # shorter gaps are not transcribed again
+        "gap_fill_max_no_speech": 0.5,
+        "gap_fill_min_logprob": -0.8,
+        "gap_fill_min_db": -35.0,  # loudness (dBFS) of the gap and of each line: screams are loud, invented text is usually quiet
+        "gap_fill_min_rel_db": 1.0,  # loudest half second of a gap line vs the streamer's normal talking in the clip
     },
     "render": {
         "encoder": "h264_nvenc",
