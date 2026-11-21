@@ -97,6 +97,7 @@ port = 8090
 # shortlist_per_streamer = 4
 # shortlist_moment_s = 300
 # slots = ["12:00", "16:00", "19:00", "21:30"]
+# platforms = ["tiktok", "instagram", "facebook", "youtube"]  # where clips get posted (posting and Results)
 # autopick_at = "18:00"
 # hashtag_pool = ["#gtavi", "#gta6clips", "#twitchclips", "#gamingclips", "#gaming", "#funnymoments"]  # default category
 # other_hashtag_pool = ["#twitchclips", "#gamingclips", "#gaming", "#funnymoments"]  # every other category
@@ -110,6 +111,12 @@ port = 8090
 [taste]
 # enabled = true  # approvals and rejections steer clip budgets, slots and ranking
 # score_bonus = 4.0
+# audience_min_clips = 10  # posted clips with settled numbers before results steer too
+# audience_share = 0.5  # how much viewers' results count against your own decisions
+
+[analytics]
+# due_after_h = 72  # posted clips ask for their numbers after this
+# max_upload_mb = 6  # screenshot upload limit
 
 [topclips]
 # Once a day: 5 random picks from ranks 50 to 100 of the watched streamers' GTA VI Twitch clips

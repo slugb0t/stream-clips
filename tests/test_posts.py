@@ -213,7 +213,9 @@ class DeskActionTest(unittest.TestCase):
         r = self.row()
         self.assertEqual(r["status"], "posted")
         self.assertEqual(json.loads(r["posted"])["tiktok"]["url"], "https://t/1")
-        self.assertEqual(json.loads(r["stats"])["tiktok"]["views"], 1200)
+        snap = self.app.conn().execute("SELECT platform, views, likes FROM post_stats WHERE candidate_id='c1'").fetchone()
+        self.assertEqual(tuple(snap), ("tiktok", 1200, 80))  # saved as a snapshot (analytics.py)
+        self.assertEqual(json.loads(r["posted"])["tiktok"]["url"], "https://t/1")  # the link stays
         ok, _ = self.postdesk.handle_action(self.app, "c1", {"action": "posted", "platform": "myspace"}, "dorian")
         self.assertFalse(ok)
 

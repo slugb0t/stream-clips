@@ -77,6 +77,71 @@ export interface PostDetail extends PostItem {
   lookback_h: number
   status_by_label: string
   held: boolean
+  results: ClipResults | null
+}
+
+/** One entry of a clip's numbers on one platform (analytics.py). */
+export interface StatSnap {
+  id: number
+  platform: string
+  t: number
+  posted_at: number | null
+  views: number | null
+  likes: number | null
+  comments: number | null
+  shares: number | null
+  reposts: number | null
+  saves: number | null
+  avg_watch_s: number | null
+  full_watch_pct: number | null
+  source: string
+  engagement: number
+  age_h: number
+  counted: boolean
+}
+export interface ReadResult {
+  platform: string | null
+  views: number | null
+  likes: number | null
+  comments: number | null
+  shares: number | null
+  reposts: number | null
+  saves: number | null
+  avg_watch_s: number | null
+  full_watch_pct: number | null
+  note?: string
+}
+export interface StatRead { id: number, status: 'queued' | 'reading' | 'done' | 'failed', hint: string | null, error: string, result: Partial<ReadResult>, created_at: number }
+export interface PlatformKey { key: string, label: string }
+export interface ClipResults {
+  platforms: PlatformKey[]
+  latest: Record<string, StatSnap>
+  history: StatSnap[]
+  reads: StatRead[]
+  posted_day: string
+  posted_on: string[]
+  due: boolean
+  min_age_h: number
+}
+export interface ResultTile { key: string, label: string, clips: number, views: number, median_views: number, engagement: number, best: number, compared: number }
+export interface ResultGroup { name: string, clips: number, median_views: number, lift: number | null, score: number, enough: boolean }
+export interface ResultPlatform { key: string, label: string, views: number | null, likes: number | null, comments: number | null, shares: number | null, reposts: number | null, saves: number | null, engagement: number, age_h: number, counted: boolean }
+export interface ResultClip { id: string, login: string, caption: string, posted_at: number | null, duration: number, category: string, score: number | null, views: number, best: string, platforms: ResultPlatform[], thumb: string | null }
+export interface DueClip { id: string, login: string, posted_at: number, platforms: string[], early: boolean, thumb: string | null }
+export interface Results {
+  platforms: PlatformKey[]
+  platform: string | null
+  days: number | null
+  tiles: ResultTile[]
+  overall_median_views: number
+  counted: number
+  clips: number
+  groups: Record<'streamer' | 'category' | 'tag' | 'length' | 'spike' | 'time', ResultGroup[]>
+  top: ResultClip[]
+  bottom: ResultClip[]
+  recent: ResultClip[]
+  due: DueClip[]
+  steering: { active: boolean, counted: number, min: number, min_age_h: number }
 }
 
 export interface ActionResult { ok: boolean, message: string, next?: string | null }
@@ -103,6 +168,7 @@ export interface Today {
   disk: Disk
   run: Run | null
   run_days: number
+  stats_due: number
 }
 
 export interface QueueItem {
@@ -117,6 +183,7 @@ export interface QueueItem {
   download_name: string
   text: string
   due: boolean
+  best_on: string
 }
 export interface Queue {
   days: { day: string, label: string, items: QueueItem[] }[]
@@ -141,7 +208,7 @@ export interface Streamer {
   skipped: boolean
   covered_s: number
   clips_24h: number
-  taste: { approved: number, rejected: number, factor: number, budget: number, text: string }
+  taste: { approved: number, rejected: number, factor: number, budget: number, text: string, audience: { clips: number, weight: number | null, share: number } }
   cam: string
   frame: string | null
   asked: string | null

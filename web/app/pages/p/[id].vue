@@ -1,6 +1,6 @@
 <script setup lang="ts">
-import type { PostActionResult, PostDetail } from '~/utils/types'
-import { ago, composeText, dayTime, errorText, filterQuery, loginOf } from '~/utils/text'
+import type { PostActionResult, PostDetail, StatSnap } from '~/utils/types'
+import { ago, compact, composeText, dayTime, errorText, filterQuery, loginOf } from '~/utils/text'
 
 // One clip on the post desk: watch it, pick or write the caption, judge it, approve or reject.
 // Approve, Reject and Done move on to the next clip of the list you came from.
@@ -137,6 +137,39 @@ const subtitle = computed(() => {
   const pos = p.nav.pos ? `${p.nav.pos} of ${p.nav.total}` : `not in the list (${p.nav.total} there)`
   return `${dayTime(p.media_onset)} · ${Math.round(p.duration_s)}s · ${pos}`
 })
+// How it did on each platform (analytics.py): newest numbers, history, Add numbers.
+const statsOpen = ref(false)
+const results = computed(() => post.value?.results ?? null)
+const resultRows = computed(() => {
+  const r = results.value
+  if (!r) return []
+  return r.platforms.filter(p => r.latest[p.key]).map(p => ({ ...p, s: r.latest[p.key]! }))
+})
+function onStats(p: PostDetail) {
+  post.value = p // numbers only: the caption editor keeps what is typed
+}
+
+// From the Results page's "Add how it did" list: open the numbers drawer right away.
+watch(() => post.value?.results, (r) => {
+  if (r && route.query.stats === '1') {
+    statsOpen.value = true
+    router.replace({ query: { ...route.query, stats: undefined } })
+  }
+})
+async function deleteSnap(s: StatSnap) {
+  const label = results.value?.platforms.find(p => p.key === s.platform)?.label ?? s.platform
+  const ok = await confirm({ title: `Delete these ${label} numbers?`, description: `${compact(s.views)} views, entered ${ago(s.t)}.`, confirmLabel: 'Delete', color: 'error' })
+  if (!ok) return
+  const res = await api.post<PostActionResult>(`/api/posts/${encodeURIComponent(id.value)}/stats`, { action: 'delete', id: s.id })
+  if (res?.ok && res.post) {
+    api.done(res.message)
+    onStats(res.post)
+  }
+}
+function engage(s: StatSnap) {
+  return `${(100 * s.engagement).toFixed(1)}% engaged`
+}
+
 const statusColor = computed(() => {
   const s = post.value?.status
   return s === 'approved' || s === 'auto_picked' ? 'success' : s === 'posted' ? 'primary' : s === 'rejected' ? 'error' : 'neutral'
@@ -280,6 +313,54 @@ const statusColor = computed(() => {
               </div>
             </FoldSection>
 
+            <FoldSection v-if="results" title="How it did" icon="i-lucide-chart-no-axes-column" :default-open="post.status === 'posted'" :count="results.history.length">
+              <div class="space-y-3">
+                <UAlert
+                  v-if="results.due"
+                  color="primary"
+                  variant="subtle"
+                  icon="i-lucide-bell"
+                  title="Time to add how it did"
+                  description="Its numbers have settled. They steer what gets clipped and how it is captioned."
+                />
+                <div v-for="r in resultRows" :key="r.key" class="space-y-1">
+                  <div class="flex items-baseline gap-2">
+                    <span class="font-medium">{{ r.label }}</span>
+                    <span class="font-display text-lg font-extrabold">{{ compact(r.s.views) }}</span>
+                    <span class="text-muted">views</span>
+                    <UBadge v-if="!r.s.counted" label="Early" color="neutral" variant="subtle" size="sm" />
+                  </div>
+                  <p class="text-xs text-muted">
+                    {{ compact(r.s.likes) }} likes · {{ compact(r.s.comments) }} comments · {{ compact(r.s.shares) }} shares
+                    <template v-if="r.s.reposts !== null">
+                      · {{ compact(r.s.reposts) }} reposts
+                    </template>
+                    <template v-if="r.s.saves !== null">
+                      · {{ compact(r.s.saves) }} saves
+                    </template>
+                    · {{ engage(r.s) }} · {{ Math.round(r.s.age_h / 24 * 10) / 10 }} d after posting
+                  </p>
+                </div>
+                <p v-if="!resultRows.length" class="text-muted">
+                  No numbers yet. Add them a few days after posting; they count once 2 days have passed.
+                </p>
+                <UButton label="Add numbers" icon="i-lucide-plus" color="primary" variant="soft" @click="statsOpen = true" />
+                <details v-if="results.history.length" class="text-xs">
+                  <summary class="cursor-pointer text-muted">
+                    Every entry ({{ results.history.length }})
+                  </summary>
+                  <ul class="mt-2 space-y-1">
+                    <li v-for="h in results.history" :key="h.id" class="flex items-center gap-2">
+                      <span class="min-w-0 flex-1 truncate">
+                        {{ results.platforms.find(p => p.key === h.platform)?.label ?? h.platform }}: {{ compact(h.views) }} views, {{ ago(h.t) }}{{ h.source === 'screenshot' ? ', from a screenshot' : '' }}
+                      </span>
+                      <UButton icon="i-lucide-trash-2" size="xs" color="neutral" variant="ghost" aria-label="Delete this entry" @click="deleteSnap(h)" />
+                    </li>
+                  </ul>
+                </details>
+              </div>
+            </FoldSection>
+
             <FoldSection title="Why this clip" icon="i-lucide-info" :default-open="!planned">
               <dl class="space-y-2">
                 <div v-for="[k, v] in whyRows" :key="k">
@@ -338,6 +419,8 @@ const statusColor = computed(() => {
         </div>
       </div>
     </PageBody>
+
+    <StatsDrawer v-if="post && results" v-model:open="statsOpen" :clip-id="id" :results="results" @update="onStats" />
 
     <!-- decisions, always in reach of a thumb -->
     <ActionBar v-if="post">

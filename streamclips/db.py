@@ -8,7 +8,7 @@ import sqlite3
 import time
 from pathlib import Path
 
-SCHEMA_VERSION = 7
+SCHEMA_VERSION = 8
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT, updated_at REAL);
@@ -189,6 +189,25 @@ CREATE TABLE IF NOT EXISTS categories (id TEXT PRIMARY KEY, name TEXT NOT NULL, 
 CREATE TABLE IF NOT EXISTS channel_categories (
   login TEXT, category_id TEXT, added_at REAL, PRIMARY KEY (login, category_id)
 );
+
+-- How posted clips did (analytics.py): one row each time the numbers of a clip on a platform
+-- are entered. t: when they were read; posted_at: when it went up there.
+CREATE TABLE IF NOT EXISTS post_stats (
+  id INTEGER PRIMARY KEY,
+  candidate_id TEXT, platform TEXT, t REAL, posted_at REAL,
+  views INTEGER, likes INTEGER, comments INTEGER, shares INTEGER, reposts INTEGER, saves INTEGER,
+  avg_watch_s REAL, full_watch_pct REAL,
+  source TEXT, read_id INTEGER, by TEXT
+);
+CREATE INDEX IF NOT EXISTS post_stats_c ON post_stats(candidate_id, platform, t);
+
+-- Screenshots of a post's numbers waiting for the caption model to read them (clips-posts).
+CREATE TABLE IF NOT EXISTS stat_reads (
+  id INTEGER PRIMARY KEY,
+  candidate_id TEXT, platform_hint TEXT, path TEXT, status TEXT,
+  created_at REAL, started_at REAL, done_at REAL, result TEXT, error TEXT
+);
+CREATE INDEX IF NOT EXISTS stat_reads_status ON stat_reads(status, created_at);
 """
 
 # Columns added after the first release: (table, column, type). Added in place, never dropped.

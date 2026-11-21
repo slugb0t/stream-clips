@@ -79,3 +79,15 @@ export function filterQuery(f: { status: string, channel: string, sort: string }
   if (f.sort && f.sort !== DEFAULT_FILTERS.sort) out.sort = f.sort
   return out
 }
+
+/** 950, 12.3K, 1.2M (as people write view counts). */
+export function compact(n: number | null | undefined): string {
+  if (n === null || n === undefined) return '-'
+  for (const [div, suf] of [[1e9, 'B'], [1e6, 'M'], [1e3, 'K']] as const) {
+    if (n >= div) {
+      const v = n / div
+      return v < 100 ? `${Number(v.toFixed(1))}${suf}` : `${Math.round(v)}${suf}`
+    }
+  }
+  return String(Math.round(n))
+}

@@ -177,6 +177,41 @@ published by the app (see [Instagram publishing](#instagram-publishing)), off by
   every request and stalls the server inside the service's memory limit. Set `llm.url` to use a
   shared OpenAI-compatible server instead.
 
+## Results
+
+How posted clips did, entered on the site, steers what gets clipped (`analytics.py`).
+
+- **Platforms**: `posts.platforms` (TikTok, Instagram, Facebook Reels, YouTube Shorts) on
+  each clip's Posting section and Results.
+- **Entering numbers**: a posted clip's page has **How it did**, with **Add numbers**: pick
+  screenshots of the post or its insights page (one per platform) and the caption model in
+  `clips-posts` reads views, likes, comments, shares, reposts, saves and, when shown,
+  average watch time and the share watched to the end. Check them, fix any (`12.3K` and
+  `1,234` work), set the posted date, save. Numbers can also be typed. Screenshots are scaled
+  to a JPEG in the browser (at most `analytics.max_upload_mb`), stored in the clip's folder
+  (`stats/`) and never leave the server. Every save is a snapshot (`post_stats`); add newer
+  numbers as views grow.
+- **Settled numbers**: a snapshot counts once it was read `taste.audience_min_age_h` (48)
+  after posting. Posted clips between `analytics.due_after_h` (3 days) and
+  `analytics.due_window_days` old without settled numbers are listed as "Add how it did"
+  (Today, Results).
+- **Result per clip**: on each platform, a percentile among the past
+  `taste.audience_window_days` of clips there: views (`taste.audience_views_weight`, 0.7) and
+  engagement, (likes + comments + shares + reposts + saves) / views. A clip's result is the
+  mean over its platforms; a platform with one clip does not count yet.
+- **Steering**: once `taste.audience_min_clips` (10) clips have settled numbers, each
+  streamer's taste weight becomes `(1 - s) * owner weight + s * viewers' weight`, with
+  `s = taste.audience_share * n / (n + taste.audience_prior)` for a streamer with `n` such
+  clips (the viewers' weight is their results shrunk to 0.5 with the same prior). That moves
+  their clip budget, recording time and ranking. Twitch top clips do not move a streamer. The
+  caption model also sees the `posts.audience_examples` posted clips that did best and
+  worst, with their captions and views.
+- **Results page** (`/results`): views per platform and where clips got the most views,
+  typical views by streamer, category, your tags, length, chat reaction and posting time
+  (against all clips with settled numbers; fewer than 3 clips is too few to tell), the best
+  and worst clips, and the list still waiting for numbers. The Queue shows where a streamer's
+  clips do best once two platforms have two settled clips each.
+
 ## Review site
 
 `clips-web` serves a mobile-first app (Nuxt 4 with Nuxt UI, in `web/`) and the JSON API it
@@ -192,6 +227,7 @@ U "not sure" on the pilot's clip review). Dark by default, with a light mode.
 | `/posts` | Getting clips posted: the day's shortlist to review, held-back drafts and every other status; filter by streamer, sort by score, chat spike, chatters, model rating, newest or shortest |
 | `/p/<clip>` | Player, why the clip was made, caption options (picking one fills the caption), edit caption and hashtags, good and bad tags, approve, reject, redraft with a note, mark posted, Done |
 | `/queue` | Approved posts not yet Done, with the full post text, copy, share, download and Done (one or ticked) |
+| `/results` | How posted clips did: per platform, what kinds of clips do well, best and worst, what still needs its numbers |
 | `/streamers` | The watch list: Add (checks the Twitch account, pick categories), each streamer's categories, Remove (shows what gets deleted first). Who records, who waits for a slot; per streamer Auto, Favorite or Never, "Record instead of" a recording streamer, "Stop for this stream", and the taste effect. Each category's name in captions and hashtag |
 | `/status` | Pilot run, heartbeats, channels, candidates in the last 24 hours, disk and recent events |
 | `/review`, `/c/<clip>` | Pilot review: the pilot's daily random review set and all candidates, rated with the same verdicts and tags |
@@ -206,6 +242,8 @@ The API (JSON; writes are `POST` with a JSON object body):
 | `GET /api/today`, `GET /api/status` | Home screen and status |
 | `GET /api/posts`, `GET /api/posts/<clip>`, `GET /api/feedback` | Posts list (`status`, `channel`, `sort`, `offset`, `limit`), one clip with its place in the list, caption feedback |
 | `POST /api/posts/<clip>` | `{"action": "approve" \| "reject" \| "save" \| "unplan" \| "done" \| "regen" \| "feedback" \| "draft_now" \| "posted" \| "stats" \| "ig_publish", ...}`; with `filters` the reply names the `next` clip |
+| `POST /api/posts/<clip>/stats`, `POST /api/posts/<clip>/stats/read` | `{"action": "save", "entries": [{"platform", "views", "likes", ..., "posted_day", "read_id"}]}` or `{"action": "delete", "id"}`; a screenshot as `{"image": "data:image/jpeg;base64,..."}` for the caption model to read (the clip page polls `GET /api/posts/<clip>`) |
+| `GET /api/results?days=7\|30\|all&platform=` | The Results page |
 | `GET /api/queue`, `POST /api/queue/done` | The posting plan; Done for several clips (`{"ids": [...]}`) |
 | `GET /api/streamers`, `POST /api/streamers` | Streamer rows, streamers being removed, categories in use; `{"action": "mode" \| "swap" \| "skip" \| "record_now" \| "clear" \| "measure" \| "add" \| "remove" \| "categories", "login": ..., "categories": [{"id": ...}]}` |
 | `GET /api/streamers/<login>/removal` | What removing them deletes (clips, open posts, GB) |

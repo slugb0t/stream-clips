@@ -29,6 +29,7 @@ const main = computed(() => [
   { label: 'Streamers', icon: 'i-lucide-radio-tower', to: '/streamers', match: (p: string) => p.startsWith('/streamers') }
 ])
 const more = [
+  { label: 'Results', icon: 'i-lucide-chart-no-axes-column', to: '/results' },
   { label: 'Status', icon: 'i-lucide-activity', to: '/status' },
   { label: 'Pilot review', icon: 'i-lucide-clipboard-check', to: '/review' },
   { label: 'Miss check', icon: 'i-lucide-scan-search', to: '/eval' },

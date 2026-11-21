@@ -193,6 +193,21 @@ DEFAULTS: dict[str, Any] = {
         "backfill_min_factor": 1.0,  # clips over the hourly budget are rendered later only at or above this
         "slots": True,  # weight recording slots by taste when streamers wait for one
         "examples": 6,  # recent approved and rejected clips shown to the caption model
+        # How posted clips did with viewers (analytics.py) joins the owner's decisions once
+        # audience_min_clips clips have counted numbers: weight = (1 - s) * owner + s * audience,
+        # s = audience_share * n / (n + audience_prior) for a streamer with n counted clips.
+        "audience_share": 0.5,
+        "audience_prior": 3,
+        "audience_min_clips": 10,
+        "audience_min_age_h": 48,  # numbers count once read this long after posting (views keep growing)
+        "audience_views_weight": 0.7,  # a clip's result: views percentile * this + engagement percentile * the rest
+        "audience_window_days": 60,  # clips compared against each other
+    },
+    # Entering how posted clips did (analytics.py, Results page). Scoring settings are in [taste].
+    "analytics": {
+        "due_after_h": 72,  # posted clips ask for their numbers after this
+        "due_window_days": 30,  # and stop asking after this
+        "max_upload_mb": 6,  # screenshot upload limit
     },
     "topclips": {  # Twitch's own popular clips of the watched streamers, a few a day (topclips.py)
         "enabled": True,
@@ -302,6 +317,10 @@ DEFAULTS: dict[str, Any] = {
         "slots": ["12:00", "16:00", "19:00", "21:30"],  # suggested posting times, local
         "feedback_notes": 12,  # newest style notes passed to the model
         "edit_examples": 6,  # newest caption edits passed to the model as examples
+        # Where clips get posted: tiktok, instagram, facebook (Reels), youtube (Shorts). Shown on
+        # the clip page (posting and results) and the Results page.
+        "platforms": ["tiktok", "instagram", "facebook", "youtube"],
+        "audience_examples": 3,  # posted clips that did best and worst, shown to the caption model
     },
     # Instagram Reels publishing through Meta's official API (Instagram API with Facebook Login).
     # The video is uploaded straight from this host, so it never needs a public link; that

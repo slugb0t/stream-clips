@@ -15,7 +15,7 @@ import urllib.parse
 from datetime import datetime
 from pathlib import Path
 
-from . import control, db, eligibility, instagram, layout, postdesk, posts, streamerdesk, taste, topclips, watch
+from . import analytics, control, db, eligibility, instagram, layout, postdesk, posts, streamerdesk, taste, topclips, watch
 
 SOURCE = "dorian"  # who acts through the app: the owner, as the classic forms record it
 LIST_KEYS = postdesk.FILTER_KEYS  # status, channel, sort
@@ -100,7 +100,7 @@ def posts_list(app, q: dict) -> dict:
 def _posting(app, p) -> list[dict]:
     """Per platform: posted (by hand or automatically), publishing, failed, or not yet."""
     out = []
-    for k, label in postdesk.PLATFORMS:
+    for k, label in postdesk.platforms(app.cfg):
         e = instagram.ig_entry(p["posted"]) if k == "instagram" else _jl(p["posted"], {}).get(k)
         state = (e or {}).get("state", "done") if e else None
         out.append({"key": k, "label": label, "state": state, "url": (e or {}).get("url") or "",
@@ -173,7 +173,46 @@ def post_detail(app, cid: str, q: dict | None = None) -> dict | None:
         "lookback_h": pc["lookback_h"],
         "status_by_label": (p["status_by"] or "") if p is not None else "",
         "held": bool(p is not None and p["status"] in ("draft", "drafting", "regen") and postdesk.held_back(conn, cid)),
+        "results": analytics.clip_view(conn, cfg, cid) if p is not None and p["status"] in posts.PLANNED else None,
     })
+    return out
+
+
+def stats_action(app, cid: str, body: dict) -> tuple[int, dict]:
+    """The clip page's Results section: save numbers (entries per platform) or delete one entry."""
+    conn = app.conn()
+    by = str(body.get("source") or SOURCE)[:40]
+    action = _q(body, "action")
+    if action == "save":
+        ok, msg, _ids = analytics.save(conn, app.cfg, cid, body.get("entries"), by)
+    elif action == "delete":
+        ok, msg = analytics.delete(conn, app.cfg, cid, body.get("id"))
+    else:
+        ok, msg = False, f"unknown action {action!r}"
+    return (200 if ok else 400), {"ok": ok, "message": msg, "post": post_detail(app, cid) if ok else None}
+
+
+def stats_read(app, cid: str, body: dict) -> tuple[int, dict]:
+    """Upload one screenshot of a post's numbers; the caption model reads it (clips-posts)."""
+    ok, msg, rid = analytics.queue_read(app.conn(), app.cfg, cid, body.get("image"), _q(body, "platform") or None)
+    return (200 if ok else 400), {"ok": ok, "message": msg, "id": rid}
+
+
+def results(app, q: dict) -> dict:
+    """The Results page: how posted clips did, per platform and by kind of clip."""
+    days_q = _q(q, "days", "30")
+    days = None if days_q == "all" else float(days_q) if days_q in ("7", "30", "90") else 30.0
+    pf = _q(q, "platform")
+    pf = pf if pf in dict(postdesk.platforms(app.cfg)) else None
+    conn = app.conn()
+    out = analytics.results(conn, app.cfg, days, pf)
+
+    def files(row: dict) -> dict:
+        thumb = app.media_url(Path(row["dir"]) / "thumb.jpg") if row.get("dir") else None
+        return {k: v for k, v in row.items() if k != "dir"} | {"thumb": thumb}
+
+    for key in ("top", "bottom", "recent", "due"):
+        out[key] = [files(r) for r in out[key]]
     return out
 
 
@@ -219,6 +258,7 @@ def today(app) -> dict:
         "plan": {"count": len(planned), "min": int(pc["min_per_day"]), "max": int(pc["max_per_day"]),
                  "slots": list(pc["slots"]), "autopick_at": pc["autopick_at"], "items": planned},
         "counts": counts, "clips_24h": made, "shortlist": postdesk.shortlist_info(conn),
+        "stats_due": len(analytics.due(conn, app.cfg)),
         "recording": recording, "waiting": live, "slots": int(app.cfg["capture"]["max_recordings"]),
         "health": {"services": {k: (v is not None and v < 120) for k, v in st["heartbeats_age_s"].items()},
                    "twitch_auth": bool(st["auth"].get("ok"))},
@@ -236,13 +276,14 @@ def queue(app) -> dict:
         "SELECT p.*, c.dir, c.login AS c_login, c.id AS cid FROM posts p JOIN candidates c ON c.id=p.candidate_id "
         "WHERE p.status IN ('approved','auto_picked','posted') AND c.purged_at IS NULL ORDER BY p.plan_day, p.slot").fetchall()
     days: dict[str, list] = {}
+    best = analytics.best_on(conn, app.cfg)
     for r in rows:
         posted = _jl(r["posted"], {})
         if "done" in posted:
             continue
         f = postdesk._files(app, {"dir": r["dir"], "login": r["c_login"], "id": r["cid"]})
         states = []
-        for k, lbl in postdesk.PLATFORMS:
+        for k, lbl in postdesk.platforms(app.cfg):
             e = instagram.ig_entry(r["posted"]) if k == "instagram" else posted.get(k)
             if e:
                 s = e.get("state", "done")
@@ -251,6 +292,7 @@ def queue(app) -> dict:
         days.setdefault(day, []).append({
             "id": r["cid"], "login": r["c_login"], "slot": r["slot"] or "", "status": r["status"],
             "status_label": postdesk.STATUS_LABEL.get(r["status"], r["status"]), "states": states,
+            "best_on": best.get(r["c_login"], ""),
             "thumb": f["thumb"], "video": f["video"], "download_name": f["name"],
             "text": posts.compose(r["caption"] or "", _jl(r["hashtags"], []), r["c_login"], pc),
             "due": day < today_s or (day == today_s and (r["slot"] or "") <= now_hm)})
@@ -310,7 +352,12 @@ def streamers(app) -> dict:
             "mode": p.get("mode") or "auto", "picked": picked, "skipped": skipped,
             "covered_s": cov.get(login, 0), "clips_24h": clips.get(login, 0),
             "taste": {"approved": t["approved"], "rejected": t["rejected"], "factor": t["factor"], "budget": budget,
-                      "text": (f"You judged {t['approved']} good, {t['rejected']} bad: up to {budget} clips an hour"
+                      "audience": {"clips": t.get("audience_n", 0), "weight": t.get("audience_weight"),
+                                   "share": t.get("audience_share", 0.0)},
+                      "text": (f"You judged {t['approved']} good, {t['rejected']} bad"
+                               + (f"; viewers: {t['audience_n']} posted clip{'s' if t['audience_n'] != 1 else ''}, "
+                                  f"{round(100 * t['audience_weight'])} of 100" if t.get("audience_share") else "")
+                               + f": up to {budget} clips an hour"
                                f"{'' if t['factor'] >= floor else ', no extra clips when the GPU is idle'}"
                                f"{', more recording time' if t['factor'] > 1 else ', less recording time' if t['factor'] < 1 else ''}")},
             "cam": streamerdesk.cam_text(cfg, login, m, now), "frame": frame, "asked": asked.get(login),
@@ -626,9 +673,15 @@ def route(app, method: str, path: str, q: dict, body: dict | None = None) -> tup
             return (200, got) if got else (404, {"error": "not found"})
         if head == "reports" and not rest:
             return 200, reports(app)
+        if head == "results" and not rest:
+            return 200, results(app, q)
     elif method == "POST":
         if head == "posts" and len(rest) == 1:
             return post_action(app, rest[0], body)
+        if head == "posts" and len(rest) == 2 and rest[1] == "stats":
+            return stats_action(app, rest[0], body)
+        if head == "posts" and len(rest) == 3 and rest[1:] == ["stats", "read"]:
+            return stats_read(app, rest[0], body)
         if head == "queue" and rest == ["done"]:
             return queue_done(app, body)
         if head == "streamers" and not rest:

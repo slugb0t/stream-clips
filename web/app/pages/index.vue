@@ -51,6 +51,7 @@ const diskPct = computed(() => (data.value ? (100 * data.value.disk.raw_gb) / Ma
           />
           <StatTile to="/review" icon="i-lucide-scissors" label="Clips made, 24 h" :value="data.clips_24h" :sub="data.run ? `pilot day ${data.run.day} of ${data.run_days}` : 'no pilot run'" />
           <StatTile to="/streamers" icon="i-lucide-radio-tower" label="Recording" :value="`${data.recording.length} of ${data.slots}`" :sub="data.waiting.length ? `${data.waiting.length} more live, waiting` : 'no one waiting'" />
+          <StatTile v-if="data.stats_due" to="/results" icon="i-lucide-chart-no-axes-column" label="Add how it did" :value="data.stats_due" :sub="`posted clip${data.stats_due === 1 ? '' : 's'} waiting for numbers`" />
         </div>
 
         <section>
