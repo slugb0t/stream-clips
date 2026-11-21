@@ -1,0 +1,70 @@
+@import "@fontsource-variable/inter/wght.css";
+@import "@fontsource-variable/montserrat/wght.css";
+@import "tailwindcss";
+@import "@nuxt/ui";
+
+/* Clip brand: the purple and green of the clips' caption style, Montserrat for headings. */
+@theme static {
+  --font-sans: "Inter Variable", ui-sans-serif, system-ui, sans-serif;
+  --font-display: "Montserrat Variable", "Inter Variable", ui-sans-serif, system-ui, sans-serif;
+
+  --color-brand-50: #f5f0fe;
+  --color-brand-100: #ebe0fd;
+  --color-brand-200: #d7c2fb;
+  --color-brand-300: #bb97f7;
+  --color-brand-400: #9b65f0;
+  --color-brand-500: #8140e6;
+  --color-brand-600: #6e2bd9;
+  --color-brand-700: #5c21b9;
+  --color-brand-800: #4b1e95;
+  --color-brand-900: #3f1c78;
+  --color-brand-950: #270c51;
+
+  --color-mint-50: #eefff1;
+  --color-mint-100: #d7ffde;
+  --color-mint-200: #b2ffc0;
+  --color-mint-300: #8dff9f;
+  --color-mint-400: #5cff7a;
+  --color-mint-500: #12e83d;
+  --color-mint-600: #08c12f;
+  --color-mint-700: #0a9729;
+  --color-mint-800: #0e7625;
+  --color-mint-900: #0e6122;
+  --color-mint-950: #01370f;
+
+  --color-ink-50: #f7f6f9;
+  --color-ink-100: #efedf3;
+  --color-ink-200: #dedae6;
+  --color-ink-300: #c3bdd0;
+  --color-ink-400: #9d95ae;
+  --color-ink-500: #776f8a;
+  --color-ink-600: #5b5470;
+  --color-ink-700: #433d55;
+  --color-ink-800: #2b2638;
+  --color-ink-900: #1a1623;
+  --color-ink-950: #0f0d14;
+}
+
+:root {
+  --ui-radius: 0.5rem;
+}
+
+.dark {
+  --ui-bg: var(--color-ink-950);
+  --ui-bg-muted: var(--color-ink-900);
+  --ui-bg-elevated: var(--color-ink-900);
+  --ui-bg-accented: var(--color-ink-800);
+  --ui-border: var(--color-ink-800);
+  --ui-border-muted: var(--color-ink-900);
+}
+
+html {
+  -webkit-tap-highlight-color: transparent;
+}
+
+.no-scrollbar {
+  scrollbar-width: none;
+}
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
