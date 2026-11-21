@@ -1,0 +1,183 @@
+"""Post desk: caption clean-up, hashtags, scoring, picks, planning and review-site actions."""
+
+import json
+import tempfile
+import time
+import unittest
+from datetime import datetime
+from pathlib import Path
+
+from streamclips import config, db, posts
+
+try:
+    from zoneinfo import ZoneInfo
+
+    ZoneInfo("America/Los_Angeles")
+    HAVE_TZ = True
+except Exception:  # no time zone database (Windows without tzdata)
+    HAVE_TZ = False
+
+PCFG = config.DEFAULTS["posts"]
+RCFG = {"censor": True}
+
+
+class CaptionCleanupTest(unittest.TestCase):
+    def test_strips_tags_links_mentions_and_long_dashes(self):
+        out = posts.sanitize_caption('"He really said that \u2014 no way #gta6 @speed https://x.y/z"', RCFG, 90)
+        self.assertEqual(out, "He really said that, no way")
+
+    def test_masks_profanity_and_keeps_emoji(self):
+        self.assertEqual(posts.sanitize_caption("this shit is wild \U0001F480", RCFG, 90), "this s*** is wild \U0001F480")
+
+    def test_cuts_at_a_word_boundary(self):
+        out = posts.sanitize_caption("one two three four five six seven", RCFG, 16)
+        self.assertEqual(out, "one two three")
+        self.assertLessEqual(len(out), 16)
+
+
+class HashtagTest(unittest.TestCase):
+    def test_fixed_channel_and_extra_tags_capped(self):
+        tags = posts.tags_for("caseoh_", ["#twitchclips", "#gaming", "#fails"], PCFG)
+        self.assertEqual(tags, ["#GTA6", "#caseoh", "#twitchclips", "#gaming"])
+
+    def test_duplicates_dropped_and_override(self):
+        pc = dict(PCFG, channel_tags={"kaicenat": "#KaiCenat"})
+        self.assertEqual(posts.tags_for("kaicenat", ["#gta6", "#kaicenat"], pc), ["#GTA6", "#KaiCenat"])
+
+    def test_compose(self):
+        text = posts.compose("he was not ready", ["#GTA6", "#ishowspeed"], "ishowspeed", PCFG)
+        self.assertEqual(text, "he was not ready\n\n\U0001F3AE twitch.tv/ishowspeed\n#GTA6 #ishowspeed")
+
+
+class ScoreAndPickTest(unittest.TestCase):
+    def test_score_orders_by_rating_then_chat(self):
+        self.assertGreater(posts.score(8, 3), posts.score(5, 3))
+        self.assertGreater(posts.score(5, 16), posts.score(5, 2))
+        self.assertGreater(posts.score(5, 3, "accept"), posts.score(5, 3))
+        self.assertLess(posts.score(5, 3, "reject"), posts.score(5, 3))
+
+    def test_auto_pick_prefers_different_streamers(self):
+        rows = [{"candidate_id": "a1", "login": "a", "score": 9}, {"candidate_id": "a2", "login": "a", "score": 8},
+                {"candidate_id": "b1", "login": "b", "score": 5}]
+        self.assertEqual([r["candidate_id"] for r in posts.pick_auto(rows, 2)], ["a1", "b1"])
+        self.assertEqual([r["candidate_id"] for r in posts.pick_auto(rows, 2, {"b"})], ["a1", "a2"])
+
+    def test_next_slot_skips_past_and_full_slots(self):
+        now = datetime(2026, 11, 20, 16, 30)
+        planned = [{"plan_day": "2026-11-20", "slot": "19:00"}]
+        self.assertEqual(posts.next_slot(planned, ["12:00", "16:00", "19:00", "21:30"], now), ("2026-11-20", "21:30"))
+        planned.append({"plan_day": "2026-11-20", "slot": "21:30"})
+        self.assertEqual(posts.next_slot(planned, ["12:00", "16:00", "19:00", "21:30"], now), ("2026-11-21", "12:00"))
+
+
+class PromptTest(unittest.TestCase):
+    CLIP = {"login": "kaicenat", "display": "KaiCenat", "duration": 41, "peak_ratio": 6.2, "peak_unique": 120,
+            "flags": ["raid"], "caption_text": "NO WAY", "transcript": "no way he did that", "chat": ["KEKW", "W"]}
+
+    def test_prompt_carries_material_notes_and_edits(self):
+        text = posts.build_user_prompt(self.CLIP, PCFG, ["never say bro"], [("a b", "c")], "funnier")
+        for part in ("KaiCenat", "6.2x", "raid", "<streamer>NO WAY</streamer>", "KEKW", "never say bro", "'a b' -> 'c'",
+                     "funnier"):
+            self.assertIn(part, text)
+
+    def test_schema_limits_hashtags_to_the_pool(self):
+        s = posts.schema(PCFG)
+        self.assertEqual(s["properties"]["hashtags"]["items"]["enum"], PCFG["hashtag_pool"])
+        self.assertEqual(s["properties"]["captions"]["minItems"], PCFG["options"])
+
+
+@unittest.skipUnless(HAVE_TZ, "no time zone database")
+class DeskActionTest(unittest.TestCase):
+    """Approve, edit, regenerate and mark posted through the same code the review site uses."""
+
+    def setUp(self):
+        from streamclips import postdesk, web
+
+        self.postdesk = postdesk
+        self.tmp = tempfile.TemporaryDirectory()
+        root = Path(self.tmp.name)
+        cfg = config.load("/nonexistent.toml")
+        cfg["paths"].update(state_db=str(root / "state.db"), media_root=str(root), reports_root=str(root))
+        cfg["run"]["timezone"] = "America/Los_Angeles"
+        self.app = web.App(cfg)
+        self.conn = self.app.conn()
+        db.init(self.conn)
+        now = time.time()
+        self.conn.execute("INSERT INTO candidates(id,login,status,preset,dir,peak_ratio,media_onset,created_at) "
+                          "VALUES('c1','ishowspeed','ready','short',?,4.0,?,?)", (str(root / "c1"), now, now))
+        self.conn.execute("INSERT INTO posts(candidate_id,login,created_at,updated_at,status,options,caption,hashtags,score) "
+                          "VALUES('c1','ishowspeed',?,?,'draft',?,?,?,6.0)",
+                          (now, now, json.dumps(["he was not ready", "train 1, speed 0"]), "he was not ready",
+                           json.dumps(["#GTA6", "#ishowspeed"])))
+
+    def tearDown(self):
+        self.conn.close()
+        self.tmp.cleanup()
+
+    def row(self):
+        return self.conn.execute("SELECT * FROM posts WHERE candidate_id='c1'").fetchone()
+
+    def test_approve_with_edit_plans_and_records_the_edit(self):
+        ok, _ = self.postdesk.handle_action(self.app, "c1", {"action": ["approve"], "draft": ["train 1, speed 0"],
+                                                              "caption": ["train 1, Speed 0 \u2014 rematch?"],
+                                                              "hashtags": ["#GTA6 ishowspeed #fails #a #b"]}, "dorian")
+        self.assertTrue(ok)
+        r = self.row()
+        self.assertEqual(r["status"], "approved")
+        self.assertEqual(r["caption"], "train 1, Speed 0, rematch?")
+        self.assertEqual(json.loads(r["hashtags"]), ["#GTA6", "#ishowspeed", "#fails", "#a"])
+        self.assertTrue(r["plan_day"] and r["slot"])
+        edit = self.conn.execute("SELECT * FROM post_feedback WHERE kind='edit'").fetchone()
+        self.assertEqual((edit["before"], edit["after"]), ("train 1, speed 0", "train 1, Speed 0, rematch?"))
+
+    def test_regen_with_style_note_feeds_future_prompts(self):
+        self.postdesk.handle_action(self.app, "c1", {"action": "regen", "note": "less cringe", "style": "1"}, "hermes")
+        self.assertEqual(self.row()["status"], "regen")
+        notes, _ = posts.feedback_context(self.conn, PCFG)
+        self.assertEqual(notes, ["less cringe"])
+        kinds = {r["kind"] for r in self.conn.execute("SELECT kind FROM post_feedback")}
+        self.assertEqual(kinds, {"style", "clip_note"})
+
+    def test_mark_posted_and_stats(self):
+        self.postdesk.handle_action(self.app, "c1", {"action": "approve"}, "dorian")
+        self.postdesk.handle_action(self.app, "c1", {"action": "posted", "platform": "tiktok", "url": "https://t/1"}, "dorian")
+        self.postdesk.handle_action(self.app, "c1", {"action": "stats", "platform": "tiktok", "views": "1200", "likes": "80"},
+                                    "dorian")
+        r = self.row()
+        self.assertEqual(r["status"], "posted")
+        self.assertEqual(json.loads(r["posted"])["tiktok"]["url"], "https://t/1")
+        self.assertEqual(json.loads(r["stats"])["tiktok"]["views"], 1200)
+        ok, _ = self.postdesk.handle_action(self.app, "c1", {"action": "posted", "platform": "myspace"}, "dorian")
+        self.assertFalse(ok)
+
+
+@unittest.skipUnless(HAVE_TZ, "no time zone database")
+class DraftFailureTest(unittest.TestCase):
+    """A failed request marks that clip and moves on; it must not retry the same clip forever."""
+
+    def test_failed_request_keeps_an_error_row_and_is_not_retried(self):
+        from streamclips.llm import LLMRequestFailed
+
+        with tempfile.TemporaryDirectory() as tmp:
+            cfg = config.load("/nonexistent.toml")
+            cfg["paths"].update(state_db=str(Path(tmp) / "state.db"), log_dir=str(Path(tmp) / "nolog"))
+            svc = posts.PostService(cfg)
+            now = time.time()
+            svc.conn.execute("INSERT INTO candidates(id,login,status,preset,dir,peak_ratio,media_onset,created_at,ready_at) "
+                             "VALUES('c1','kaicenat','ready','short',?,4.0,?,?,?)", (tmp, now, now, now))
+
+            def boom(*_a, **_k):
+                raise LLMRequestFailed("request failed: read timed out")
+
+            svc.llm.chat_json = boom
+            clip = dict(PromptTest.CLIP, thumb=str(Path(tmp) / "missing.jpg"))
+            svc.draft(svc.conn.execute("SELECT * FROM candidates WHERE id='c1'").fetchone(), clip, None)
+            row = svc.conn.execute("SELECT * FROM posts WHERE candidate_id='c1'").fetchone()
+            self.assertEqual(row["status"], "draft")
+            self.assertIn("timed out", row["error"])
+            self.assertEqual(svc._next_job(), (None, None, None))
+            svc.conn.close()
+
+
+if __name__ == "__main__":
+    unittest.main()

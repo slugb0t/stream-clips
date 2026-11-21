@@ -1,0 +1,30 @@
+[Unit]
+Description=Clips post desk: caption drafts with the local model, daily picks, Instagram publishing when enabled
+After=clips-worker.service
+
+[Service]
+Type=simple
+User=clips
+Group=clips
+SupplementaryGroups=video
+EnvironmentFile=/etc/clips/clips.env
+WorkingDirectory=/var/lib/clips
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ReadWritePaths=/var/lib/clips /srv/clips-media /var/cache/clips /var/log/clips
+ProtectHome=yes
+ExecStart=/var/cache/clips/venv/bin/python -m streamclips.cli posts
+Restart=always
+RestartSec=15
+Nice=10
+CPUWeight=30
+IOWeight=30
+# The model runs on the GPU. Host side, the server holds about 0.6 GB (with llm.cache_ram_mb
+# and llm.ctx_checkpoints at 0); the rest is page cache from reading the model file, which the
+# kernel drops under this limit. Keeps the worker and recorders safe in a small container.
+MemoryHigh=2G
+MemoryMax=3G
+
+[Install]
+WantedBy=multi-user.target
