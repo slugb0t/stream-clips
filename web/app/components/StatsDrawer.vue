@@ -96,10 +96,9 @@ watch(open, (o) => {
   postedDay.value = props.results.posted_day
   const start = props.results.posted_on.length ? props.results.posted_on : [props.results.platforms[0]?.key ?? 'tiktok']
   for (const k of start) show(k)
-  for (const r of props.results.reads) if (r.status === 'done') applied.delete(r.id)
   applyReads(props.results.reads)
   if (waiting.value.length) startPolling()
-})
+}, { immediate: true }) // opened from a link (?stats=1) it mounts already open
 
 async function refresh() {
   try {
