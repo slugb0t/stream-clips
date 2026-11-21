@@ -78,6 +78,7 @@ async function doneTicked() {
                     <div class="mt-1 flex flex-wrap gap-1">
                       <UBadge :label="it.states.join(', ') || it.status_label" color="neutral" variant="subtle" size="sm" />
                       <UBadge v-if="it.due" label="slot passed" color="warning" variant="subtle" size="sm" />
+                      <UBadge v-if="it.best_on" :label="`does best on ${it.best_on}`" color="primary" variant="subtle" size="sm" icon="i-lucide-chart-no-axes-column" />
                     </div>
                   </div>
                 </div>
