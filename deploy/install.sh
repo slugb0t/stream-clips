@@ -22,11 +22,7 @@ ACTIVE=$(/usr/local/bin/clips status --json | /var/cache/clips/venv/bin/python -
 
 systemctl enable -q clips-monitor clips-chat clips-worker clips-web clips-posts clips-report.timer clips-retention.timer clips-backup-state.timer clips-topclips.timer clips-recorders.path clips-recorders.timer
 systemctl restart clips-monitor clips-chat clips-worker clips-web clips-posts
-systemctl start clips-report.timer clips-retention.timer clips-backup-state.timer clips-topclips.timer clips-recorders.timer
-# The review site writes this file when the watch list changes; clips-recorders.path then starts or
-# stops recorder units (deploy/recorders.sh).
-[ -e /var/lib/clips/watchlist.stamp ] || runuser -u clips -- touch /var/lib/clips/watchlist.stamp
-systemctl start clips-recorders.path
+systemctl start clips-report.timer clips-retention.timer clips-backup-state.timer clips-topclips.timer
 for l in $LOGINS; do
   systemctl enable -q "clips-record@$l"
   if [[ " $ACTIVE " == *" $l "* ]] && [ "$RESTART_REC" != "--restart-recorders" ]; then
@@ -40,6 +36,11 @@ for u in $(systemctl list-units --all --plain --no-legend 'clips-record@*' | awk
   l=${u#clips-record@}; l=${l%.service}
   [[ " $LOGINS " == *" $l "* ]] || { systemctl disable -q --now "$u"; echo "disabled $u"; }
 done
+# Between deploys the review site writes this file when the watch list changes, and
+# clips-recorders.path starts or stops recorder units (deploy/recorders.sh). Started after the
+# loop above, so it never sees a recorder in the middle of its restart.
+[ -e /var/lib/clips/watchlist.stamp ] || runuser -u clips -- touch /var/lib/clips/watchlist.stamp
+systemctl start clips-recorders.path clips-recorders.timer
 
 runuser -u clips -- sqlite3 /var/lib/clips/state.db \
   "INSERT INTO events(t,kind,detail) VALUES(unixepoch('subsec'),'deploy','$REV')"
