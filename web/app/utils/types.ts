@@ -146,9 +146,34 @@ export interface Streamer {
   frame: string | null
   asked: string | null
   actions: { swap: string[], skip: boolean, clear: boolean, measure: boolean }
+  categories: Category[]
+  added: { at: number | null, by: string }
+}
+/** A Twitch category (game) a streamer is recorded in. */
+export interface Category {
+  id: string
+  name: string
+  short?: string
+  tag?: string
+}
+export interface CategoryInUse extends Category {
+  short: string
+  tag: string
+  default: boolean
+  streamers: string[]
+}
+export interface Removing {
+  login: string
+  name: string
+  since: number
+  time: string
 }
 export interface Streamers {
   streamers: Streamer[]
+  removing: Removing[]
+  max_streamers: number
+  default_category: Category | null
+  categories: CategoryInUse[]
   slots: number
   used: number
   poll_s: number
@@ -240,3 +265,28 @@ export interface EvalDetail {
 }
 
 export interface ReportFile { path: string, folder: string, name: string, kind: string, size: number, mtime: number, url: string }
+
+/** The Twitch account check before adding a streamer. */
+export interface TwitchUser {
+  ok: boolean
+  error?: string
+  login?: string
+  name?: string
+  id?: string
+  type?: string
+  created?: string
+  description?: string
+  live?: { game_id: string, game: string, viewers: number, title: string } | null
+  last_category?: Category | null
+  watched?: boolean
+  removing?: boolean
+  removed_before?: boolean
+}
+export interface RemovalPreview {
+  login: string
+  clips: number
+  posts: number
+  posted: number
+  rendering: number
+  gb: number
+}
