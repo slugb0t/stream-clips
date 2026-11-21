@@ -11,8 +11,8 @@ export function useShare() {
       const el = document.createElement('textarea')
       el.value = text
       el.setAttribute('readonly', '')
-      el.style.position = 'fixed'
-      el.style.opacity = '0'
+      // 16px so an iPhone does not zoom in; pinned to the top so the page does not jump
+      Object.assign(el.style, { position: 'fixed', top: '0', left: '0', opacity: '0', fontSize: '16px' })
       document.body.appendChild(el)
       el.select()
       el.setSelectionRange(0, text.length)

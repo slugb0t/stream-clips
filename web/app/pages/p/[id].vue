@@ -55,16 +55,22 @@ watch(id, () => {
 }, { immediate: true })
 
 // Picking a drafted option fills the caption (and becomes the text edits are measured against).
+// Options are keyed by position: the radio group puts the value into element ids, and caption
+// text with quotes in it breaks those.
 const picked = computed({
-  get: () => ((post.value?.options ?? []).includes(caption.value) ? caption.value : undefined),
+  get: () => {
+    const i = (post.value?.options ?? []).indexOf(caption.value)
+    return i >= 0 ? `opt-${i}` : undefined
+  },
   set: (v: string | undefined) => {
-    if (v !== undefined) {
-      caption.value = v
-      draft.value = v
+    const text = v === undefined ? undefined : post.value?.options?.[Number(v.slice(4))]
+    if (text !== undefined) {
+      caption.value = text
+      draft.value = text
     }
   }
 })
-const optionItems = computed(() => (post.value?.options ?? []).map(o => ({ label: o, value: o })))
+const optionItems = computed(() => (post.value?.options ?? []).map((o, i) => ({ label: o, value: `opt-${i}` })))
 const maxChars = computed(() => post.value?.limits.max_caption_chars ?? 150)
 const preview = computed(() => composeText(caption.value, hashtags.value.join(' '), post.value?.credit ?? ''))
 const can = (a: string) => !!post.value?.actions.includes(a)
