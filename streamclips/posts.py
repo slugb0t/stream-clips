@@ -23,7 +23,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
-from . import caption_text, db, layout, topclips, watch
+from . import analytics, caption_text, db, layout, topclips, watch
 from .config import Config
 from .llm import LLMRequestFailed, LLMUnavailable, LocalLLM
 
@@ -247,6 +247,12 @@ def build_user_prompt(clip: dict, pcfg: dict, notes: list[str], edits: list[tupl
     if decided.get("approved"):
         lines += ["", "Clips the owner judged good recently (what happened, and why), newest first:"]
         lines += [f"- {x}" for x in decided["approved"]]
+    if decided.get("audience_best"):
+        lines += ["", "Posted clips that did best with viewers (what happened, caption, views), best first:"]
+        lines += [f"- {x}" for x in decided["audience_best"]]
+    if decided.get("audience_worst"):
+        lines += ["", "Posted clips that did worst with viewers, worst first:"]
+        lines += [f"- {x}" for x in decided["audience_worst"]]
     if clip_note:
         lines += ["", f"The owner asked for new options for this clip: {clip_note}"]
     return "\n".join(lines)
@@ -353,10 +359,18 @@ class PostService:
         db.event(self.conn, "service_start", detail="posts")
         self.conn.execute("UPDATE posts SET status='regen' WHERE status='drafting'")
         instagram.recover_interrupted(self.conn)
+        analytics.recover_reads(self.conn)
         ig_state: dict = {}
         layout_state: dict = {}
+        read_state: dict = {}
         while True:
             busy = False
+            try:  # screenshots of a post's numbers first: the owner is waiting on the page
+                if analytics.read_step(self.conn, self.cfg, self.llm, read_state):
+                    busy = True
+            except Exception:  # noqa: BLE001
+                log.exception("screenshot read failed")
+                read_state["backoff_until"] = time.time() + 60
             try:  # webcam measurements next: renders wait on them, drafts do not
                 if layout.step(self.conn, self.cfg, self.llm, layout_state):
                     busy = True
@@ -432,6 +446,10 @@ class PostService:
                                activity=game["activity"])
         tcfg = self.cfg["taste"]
         decided = taste.examples(self.conn, int(tcfg["examples"])) if tcfg.get("enabled", True) else {}
+        if tcfg.get("enabled", True):  # how posted clips did, once enough have numbers (analytics.py)
+            aud = analytics.examples(self.conn, self.cfg, int(pc.get("audience_examples") or 0))
+            if aud["best"] or aud["worst"]:
+                decided = {**decided, "audience_best": aud["best"], "audience_worst": aud["worst"]}
         user = build_user_prompt(clip, pc, notes, edits, clip_note, decided, game)
         images = []
         if pc.get("use_thumbnail") and self.cfg["llm"].get("mmproj") and Path(clip["thumb"]).exists():

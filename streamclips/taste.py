@@ -7,6 +7,9 @@ either page say why. "Not sure" only adds tags; auto-picks are not judgments.
     weight = (approved + prior) / (approved + rejected + 2 * prior)    0.5 with no decisions
     factor = clamp(weight / 0.5, min_factor, max_factor)
 
+Once taste.audience_min_clips posted clips have numbers (analytics.py), how a streamer's posted
+clips did with viewers is mixed into their weight: (1 - s) * weight + s * audience weight.
+
 Used in three places:
   - worker: a streamer's clips per hour budget is budget.per_channel_per_hour * factor, and clips
     over budget are rendered later (when the GPU is idle) only for factor >= backfill_min_factor
@@ -122,14 +125,30 @@ def bonus_of(w: float, tcfg: dict) -> float:
 
 
 def table(conn, cfg) -> dict[str, dict]:
-    """login -> {"approved", "rejected", "weight", "factor", "bonus"}; empty when taste is off."""
+    """login -> {"approved", "rejected", "owner_weight", "audience_n", "audience_weight",
+    "audience_share", "weight", "factor", "bonus"}; empty when taste is off. The weight is the
+    owner's decisions with how the streamer's posted clips did mixed in (analytics.mix), once
+    enough posted clips have numbers."""
+    from . import analytics
+
     tcfg = cfg["taste"]
     if not tcfg.get("enabled", True):
         return {}
+    try:
+        aud = analytics.audience(conn, cfg)
+    except Exception:  # noqa: BLE001  (results never block budgets)
+        aud = {"active": False}
+    dec = decisions(conn)
+    logins = set(dec) | (set(aud.get("by_login", {})) if aud.get("active") else set())
     out = {}
-    for login, d in decisions(conn).items():
-        w = weight(d["approved"], d["rejected"], tcfg)
-        out[login] = {**d, "weight": round(w, 3), "factor": round(factor_of(w, tcfg), 3), "bonus": round(bonus_of(w, tcfg), 2)}
+    for login in logins:
+        d = dec.get(login, {"approved": 0, "rejected": 0})
+        ow = weight(d["approved"], d["rejected"], tcfg)
+        w, share = analytics.mix(ow, login, aud, tcfg)
+        a = aud.get("by_login", {}).get(login) or {}
+        out[login] = {**d, "owner_weight": round(ow, 3), "audience_n": a.get("n", 0), "audience_weight": a.get("weight"),
+                      "audience_share": round(share, 3), "weight": round(w, 3), "factor": round(factor_of(w, tcfg), 3),
+                      "bonus": round(bonus_of(w, tcfg), 2)}
     return out
 
 
