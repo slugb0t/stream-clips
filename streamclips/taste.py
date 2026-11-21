@@ -160,6 +160,7 @@ def rescore(conn, cfg, login: str | None = None) -> int:
                         tab.get(r["login"], {}).get("bonus", 0.0))
         conn.execute("UPDATE posts SET score=? WHERE candidate_id=?", (s, r["candidate_id"]))
         n += 1
+    posts.refresh_shortlist(conn, cfg)  # new scores can change which clips make the day's best
     return n
 
 

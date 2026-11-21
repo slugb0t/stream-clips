@@ -93,6 +93,9 @@ port = 8090
 [posts]
 # min_per_day = 2
 # max_per_day = 4
+# shortlist_per_day = 15  # only the day's best drafts wait for review; 0 = review every draft
+# shortlist_per_streamer = 4
+# shortlist_moment_s = 300
 # slots = ["12:00", "16:00", "19:00", "21:30"]
 # autopick_at = "18:00"
 # hashtag_pool = ["#gtavi", "#gta6clips", "#twitchclips", "#gamingclips", "#gaming", "#funnymoments"]

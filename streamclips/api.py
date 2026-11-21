@@ -72,11 +72,7 @@ def _warnings(conn) -> list[dict]:
 # -- posts ---------------------------------------------------------------------------------
 def post_counts(conn, q: dict) -> dict[str, int]:
     """Clips per status tab, with the same rules (and streamer filter) as the list itself."""
-    out = {}
-    for key, _ in postdesk.STATUS_TABS:
-        sql, args = postdesk._list_sql({**_filters(q), "status": [key]}, "COUNT(*)")
-        out[key] = conn.execute(sql.split(" ORDER BY ")[0], args).fetchone()[0]
-    return out
+    return postdesk.tab_counts(conn, _filters(q))
 
 
 def posts_list(app, q: dict) -> dict:
@@ -95,7 +91,7 @@ def posts_list(app, q: dict) -> dict:
         items.append(it)
     logins = [r[0] for r in conn.execute("SELECT DISTINCT login FROM candidates WHERE status='ready' ORDER BY login")]
     return {"items": items, "count": len(items), "offset": offset, "more": len(rows) == limit,
-            "counts": post_counts(conn, lq), "logins": logins,
+            "counts": post_counts(conn, lq), "logins": logins, "shortlist": postdesk.shortlist_info(conn),
             "tabs": [{"key": k, "label": t} for k, t in postdesk.STATUS_TABS],
             "sorts": [{"key": k, "label": t} for k, t in postdesk.SORTS],
             "filters": {"status": _q(q, "status", "review"), "channel": _q(q, "channel"), "sort": _q(q, "sort", "score")}}
@@ -176,6 +172,7 @@ def post_detail(app, cid: str, q: dict | None = None) -> dict | None:
         "actions": _post_actions(c, p),
         "lookback_h": pc["lookback_h"],
         "status_by_label": (p["status_by"] or "") if p is not None else "",
+        "held": bool(p is not None and p["status"] in ("draft", "drafting", "regen") and postdesk.held_back(conn, cid)),
     })
     return out
 
@@ -221,7 +218,7 @@ def today(app) -> dict:
         "day": day, "now": time.time(),
         "plan": {"count": len(planned), "min": int(pc["min_per_day"]), "max": int(pc["max_per_day"]),
                  "slots": list(pc["slots"]), "autopick_at": pc["autopick_at"], "items": planned},
-        "counts": counts, "clips_24h": made,
+        "counts": counts, "clips_24h": made, "shortlist": postdesk.shortlist_info(conn),
         "recording": recording, "waiting": live, "slots": int(app.cfg["capture"]["max_recordings"]),
         "health": {"services": {k: (v is not None and v < 120) for k, v in st["heartbeats_age_s"].items()},
                    "twitch_auth": bool(st["auth"].get("ok"))},
