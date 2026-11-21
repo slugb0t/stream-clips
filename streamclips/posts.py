@@ -23,7 +23,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
-from . import caption_text, db, layout, topclips
+from . import caption_text, db, layout, topclips, watch
 from .config import Config
 from .llm import LLMRequestFailed, LLMUnavailable, LocalLLM
 
@@ -32,7 +32,7 @@ log = logging.getLogger("clips.posts")
 PROMPT_VERSION = 3
 PLANNED = ("approved", "auto_picked", "posted")
 
-SYSTEM = """You write captions for short vertical clips of Twitch streamers playing GTA VI, posted on TikTok and Instagram Reels.
+SYSTEM = """You write captions for short vertical clips of Twitch streamers {activity}, posted on TikTok and Instagram Reels.
 
 The caption sits under the video and should make a scrolling viewer smile and keep watching. Good captions are short, casual and a bit funny: an understatement, a reaction, a joke about what happened, or a line the streamer said. Write like a fan clip account, not like a brand.
 
@@ -64,9 +64,10 @@ def normalize_tag(tag: str) -> str:
     return f"#{core}" if core else ""
 
 
-def tags_for(login: str, extra: list[str], pcfg: dict) -> list[str]:
+def tags_for(login: str, extra: list[str], pcfg: dict, fixed: list[str] | None = None) -> list[str]:
+    """fixed: the clip's category hashtag (watch.game_for); default posts.fixed_tags."""
     out, seen = [], set()
-    for t in [*pcfg["fixed_tags"], channel_tag(login, pcfg), *extra[: int(pcfg["extra_tags"])]]:
+    for t in [*(pcfg["fixed_tags"] if fixed is None else fixed), channel_tag(login, pcfg), *extra[: int(pcfg["extra_tags"])]]:
         t = normalize_tag(t)
         if t and t.lower() not in seen:
             seen.add(t.lower())
@@ -195,8 +196,16 @@ def next_slot(day_rows: list[dict], slots: list[str], now_local: datetime) -> tu
 
 
 # -- prompt -----------------------------------------------------------------------
+def default_game(pcfg: dict) -> dict:
+    """The default category as the prompt uses it, for callers without a database (watch.game_for
+    gives the same for a clip of the default category)."""
+    return {"short": "GTA VI", "name": "Grand Theft Auto VI", "activity": "playing GTA VI", "game": True,
+            "pool": list(pcfg["hashtag_pool"]), "tags": list(pcfg["fixed_tags"])}
+
+
 def build_user_prompt(clip: dict, pcfg: dict, notes: list[str], edits: list[tuple[str, str]], clip_note: str = "",
-                      decided: dict | None = None) -> str:
+                      decided: dict | None = None, game: dict | None = None) -> str:
+    game = game or default_game(pcfg)
     flags = clip.get("flags") or []
     flag_txt = ""
     if "raid" in flags or "giftbomb" in flags:
@@ -204,10 +213,10 @@ def build_user_prompt(clip: dict, pcfg: dict, notes: list[str], edits: list[tupl
     chat = "\n".join(m[:120] for m in clip.get("chat", [])[-40:]) or "(no chat saved)"
     lines = [
         f"Streamer: {clip['display']} (twitch.tv/{clip['login']})",
-        "Game: GTA VI",
+        f"Game: {game['short']}" if game["game"] else f"Twitch category: {game['name']}",
         f"Clip length: {clip['duration']:.0f} s",
         (f"Twitch clip made by a viewer: \"{clip['twitch']['title']}\", {clip['twitch']['views']} views "
-         f"(rank {clip['twitch']['rank']} of the day's GTA VI moments). No chat saved."
+         f"(rank {clip['twitch']['rank']} of the day's {game['short']} moments). No chat saved."
          if clip.get("twitch") else
          f"Chat reaction: {clip['peak_ratio']:.1f}x the usual message rate, {clip['peak_unique']} different chatters at the peak{flag_txt}"),
         "",
@@ -220,7 +229,7 @@ def build_user_prompt(clip: dict, pcfg: dict, notes: list[str], edits: list[tupl
         "Chat around the moment, oldest first:",
         f"<chat>\n{chat}\n</chat>",
         "",
-        f"Allowed hashtags: {', '.join(pcfg['hashtag_pool'])}",
+        f"Allowed hashtags: {', '.join(game['pool'])}",
     ]
     if notes:
         lines += ["", "Style notes from the account owner, newest first:"] + [f"- {n}" for n in notes]
@@ -241,13 +250,13 @@ def build_user_prompt(clip: dict, pcfg: dict, notes: list[str], edits: list[tupl
     return "\n".join(lines)
 
 
-def schema(pcfg: dict) -> dict:
+def schema(pcfg: dict, pool: list[str] | None = None) -> dict:
     n = int(pcfg["options"])
     return {
         "type": "object",
         "properties": {
             "captions": {"type": "array", "items": {"type": "string"}, "minItems": n, "maxItems": n},
-            "hashtags": {"type": "array", "items": {"type": "string", "enum": list(pcfg["hashtag_pool"])},
+            "hashtags": {"type": "array", "items": {"type": "string", "enum": list(pcfg["hashtag_pool"] if pool is None else pool)},
                          "maxItems": int(pcfg["extra_tags"])},
             "reason": {"type": "string"},
             "rating": {"type": "integer", "minimum": 1, "maximum": 10},
@@ -416,10 +425,12 @@ class PostService:
         from . import taste  # imports this module
 
         notes, edits = feedback_context(self.conn, pc)
-        system = SYSTEM.format(max_chars=pc["max_caption_chars"], extra_tags=pc["extra_tags"], n=pc["options"])
+        game = watch.game_for(self.conn, self.cfg, cand["game_id"] if "game_id" in cand.keys() else None)
+        system = SYSTEM.format(max_chars=pc["max_caption_chars"], extra_tags=pc["extra_tags"], n=pc["options"],
+                               activity=game["activity"])
         tcfg = self.cfg["taste"]
         decided = taste.examples(self.conn, int(tcfg["examples"])) if tcfg.get("enabled", True) else {}
-        user = build_user_prompt(clip, pc, notes, edits, clip_note, decided)
+        user = build_user_prompt(clip, pc, notes, edits, clip_note, decided, game)
         images = []
         if pc.get("use_thumbnail") and self.cfg["llm"].get("mmproj") and Path(clip["thumb"]).exists():
             images = ["data:image/jpeg;base64," + base64.b64encode(Path(clip["thumb"]).read_bytes()).decode()]
@@ -431,7 +442,7 @@ class PostService:
             db.update(self.conn, "posts", "candidate_id", cand["id"], status="drafting", updated_at=now)
         t0 = time.time()
         try:
-            out = self.llm.chat_json(system, user, schema(pc), images or None)
+            out = self.llm.chat_json(system, user, schema(pc, game["pool"]), images or None)
         except LLMRequestFailed as exc:
             # This clip's request failed: keep the row (and any older options) with the error so
             # the service moves on instead of retrying the same clip forever. "Draft now" or
@@ -458,8 +469,8 @@ class PostService:
             s = sanitize_caption(c, rcfg, int(pc["max_caption_chars"]))
             if s and s not in options:
                 options.append(s)
-        extra = [t for t in out.get("hashtags", []) if t in pc["hashtag_pool"]]
-        tags = tags_for(cand["login"], extra, pc)
+        extra = [t for t in out.get("hashtags", []) if t in game["pool"]]
+        tags = tags_for(cand["login"], extra, pc, game["tags"])
         rating = max(1, min(10, int(out.get("rating") or 1)))
         verdict = latest_verdicts(self.conn).get(cand["id"])
         reason = sanitize_caption(out.get("reason", ""), {"censor": True}, 240)
