@@ -50,7 +50,7 @@ const diskPct = computed(() => (data.value ? (100 * data.value.disk.raw_gb) / Ma
             :progress="planPct"
           />
           <StatTile to="/review" icon="i-lucide-scissors" label="Clips made, 24 h" :value="data.clips_24h" :sub="data.run ? `pilot day ${data.run.day} of ${data.run_days}` : 'no pilot run'" />
-          <StatTile to="/streamers" icon="i-lucide-radio-tower" label="Recording" :value="`${data.recording.length} of ${data.slots}`" :sub="data.waiting.length ? `${data.waiting.length} more live in GTA VI` : 'no one waiting'" />
+          <StatTile to="/streamers" icon="i-lucide-radio-tower" label="Recording" :value="`${data.recording.length} of ${data.slots}`" :sub="data.waiting.length ? `${data.waiting.length} more live, waiting` : 'no one waiting'" />
         </div>
 
         <section>
@@ -110,7 +110,7 @@ const diskPct = computed(() => (data.value ? (100 * data.value.disk.raw_gb) / Ma
                 No one is recording right now.
               </p>
               <p v-if="data.waiting.length" class="text-xs text-muted">
-                Also live in GTA VI: {{ data.waiting.map(w => w.login).join(', ') }}
+                Also live and waiting for a slot: {{ data.waiting.map(w => w.login).join(', ') }}
               </p>
             </div>
           </section>

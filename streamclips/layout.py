@@ -38,7 +38,7 @@ FRAME_W, FRAME_H = 1280, 720
 CROP_W = 480
 
 SYSTEM = "You locate overlays on frames of Twitch streams. Answer with JSON only."
-USER = ("This is one frame of a Twitch stream of the game GTA VI. Find the streamer's webcam: the rectangle that shows "
+USER = ("This is one frame of a Twitch stream of {what}. Find the streamer's webcam: the rectangle that shows "
         "the real person (or an avatar standing in for them) on top of the gameplay.\n"
         "kind: \"webcam\" (a camera picture of the streamer over the gameplay), \"avatar\" (a drawn or animated character "
         "standing in for the streamer), \"fullscreen_camera\" (the camera fills the frame, no gameplay visible), or \"none\" "
@@ -298,9 +298,16 @@ def live_frames(conn, login: str, stream_id: str, work: Path, n: int, spacing: i
     return out
 
 
-def ask(llm, jpg: Path) -> dict:
+def what_of(game: dict | None) -> str:
+    """The stream's category for the prompt: "the game GTA VI" (the default), "the category Just Chatting"."""
+    if not game:
+        return "the game GTA VI"
+    return f"the game {game['short']}" if game["game"] else f"the category {game['name']}"
+
+
+def ask(llm, jpg: Path, what: str = "the game GTA VI") -> dict:
     url = "data:image/jpeg;base64," + base64.b64encode(jpg.read_bytes()).decode()
-    out = llm.chat_json(SYSTEM, USER, SCHEMA, [url], temperature=0.1, max_tokens=200)
+    out = llm.chat_json(SYSTEM, USER.replace("{what}", what), SCHEMA, [url], temperature=0.1, max_tokens=200)
     kind = out.get("kind") if out.get("kind") in KINDS else None
     box = to_frac(out.get("box")) if kind in ("webcam", "avatar") else None
     if kind in ("webcam", "avatar") and box is None:
@@ -337,7 +344,11 @@ def measure(conn, cfg, llm, login: str, stream_id: str, reason: str) -> dict:
         frames = live_frames(conn, login, stream_id, work, int(lc["frames"]))
         if not frames:
             return _store(conn, login, stream_id, reason, error="no recorded video to look at yet")
-        answers = [(t, jpg, ask(llm, jpg)) for t, jpg in frames]
+        from . import watch
+
+        ch = conn.execute("SELECT game_id FROM channels WHERE login=?", (login,)).fetchone()
+        what = what_of(watch.game_for(conn, cfg, ch["game_id"] if ch else None))
+        answers = [(t, jpg, ask(llm, jpg, what)) for t, jpg in frames]
         votes = Counter(a["kind"] for _, _, a in answers if a["kind"])
         if not votes:
             return _store(conn, login, stream_id, reason, t=frames[0][0], error="no usable answer from the model",

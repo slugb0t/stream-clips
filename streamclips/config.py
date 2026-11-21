@@ -282,6 +282,10 @@ DEFAULTS: dict[str, Any] = {
         "max_tags": 4,
         "hashtag_pool": ["#gtavi", "#gta6clips", "#twitchclips", "#gamingclips", "#gaming", "#funnymoments",
                          "#streamer", "#gtaroleplay", "#fails", "#clips"],
+        # The pool for clips in other categories than the default one (watch.game_for); the
+        # category's own hashtag comes first instead of fixed_tags.
+        "other_hashtag_pool": ["#twitchclips", "#gamingclips", "#gaming", "#funnymoments", "#streamer", "#fails",
+                               "#clips"],
         "credit": "\U0001F3AE twitch.tv/{login}",
         "lookback_h": 48,  # draft captions for ready clips this recent
         # Only the best clips of each day wait for review (by score, decided ones included); the
@@ -346,6 +350,8 @@ class Config(dict):
     path: str = ""
 
     def channel_logins(self) -> list[str]:
+        """[[channels]]: only the first seed of the watch list now (watch.seed); the list itself is
+        the channels table."""
         return [c["login"].lower() for c in self.get("channels", []) if c.get("enabled", True)]
 
     def channel(self, login: str) -> dict:

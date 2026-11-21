@@ -1,11 +1,12 @@
-"""clips-monitor: Helix polling, GTA VI eligibility, recording-slot admission, token refresh."""
+"""clips-monitor: Helix polling, eligibility in each streamer's categories, recording-slot admission,
+token refresh, and finishing the removal of streamers taken off the watch list (watch.py)."""
 
 from __future__ import annotations
 
 import logging
 import time
 
-from . import control, db, eligibility, resources, taste
+from . import control, db, eligibility, resources, taste, watch
 from .config import Config
 from .eligibility import Observation
 from .twitch import AuthError, Helix, TokenProvider
@@ -21,29 +22,12 @@ def _iso(ts: str | None) -> float | None:
     return datetime.fromisoformat(ts.replace("Z", "+00:00")).timestamp()
 
 
-def sync_channels(conn, cfg: Config) -> None:
-    configured = cfg.get("channels", [])
-    seen = set()
-    for i, ch in enumerate(configured):
-        login = ch["login"].lower()
-        seen.add(login)
-        conn.execute(
-            "INSERT INTO channels(login, display, cfg_order, enabled, updated_at) VALUES(?,?,?,?,?) "
-            "ON CONFLICT(login) DO UPDATE SET display=excluded.display, cfg_order=excluded.cfg_order, "
-            "enabled=excluded.enabled",
-            (login, ch.get("display", ch["login"]), i, 1 if ch.get("enabled", True) else 0, time.time()),
-        )
-    for row in conn.execute("SELECT login FROM channels").fetchall():
-        if row["login"] not in seen:
-            conn.execute("UPDATE channels SET enabled=0, desired_capture=0 WHERE login=?", (row["login"],))
-
-
 class Monitor:
     def __init__(self, cfg: Config):
         self.cfg = cfg
         self.conn = db.connect(cfg["paths"]["state_db"])
         db.init(self.conn)
-        sync_channels(self.conn, cfg)
+        watch.seed(self.conn, cfg)  # [[channels]], the first time only
         self.tokens = TokenProvider(cfg["twitch"]["client_id"], cfg["paths"]["token_file"], owner=True)
         self.helix = Helix(self.tokens, cfg["twitch"]["helix_timeout_s"])
         self.last_ok_poll = 0.0
@@ -69,6 +53,7 @@ class Monitor:
             db.event(self.conn, "category_unresolved", detail={"name": tw["category_name"]})
         db.meta_set(self.conn, "excluded_categories",
                     [{"id": g["id"], "name": g["name"]} for n, g in games.items() if n != tw["category_name"]])
+        watch.seed_categories(self.conn, self.cfg)
 
         logins = [r["login"] for r in self.conn.execute("SELECT login FROM channels WHERE enabled=1")]
         found = {u["login"].lower(): u for u in self.helix.users(logins)}
@@ -90,8 +75,8 @@ class Monitor:
     # --- polling ----------------------------------------------------------
     def poll(self) -> None:
         now = time.time()
-        cat = db.meta_get(self.conn, "category") or {}
-        cat_id = cat.get("id")
+        cat_id = (db.meta_get(self.conn, "category") or {}).get("id")
+        cats = watch.ids_by_login(self.conn)
         rows = self.conn.execute("SELECT * FROM channels WHERE enabled=1 AND broadcaster_id IS NOT NULL").fetchall()
         ids = [r["broadcaster_id"] for r in rows]
         try:
@@ -105,6 +90,7 @@ class Monitor:
         with db.tx(self.conn):
             for r in rows:
                 s = live.get(r["broadcaster_id"])
+                ids = cats.get(r["login"]) or ({cat_id} if cat_id else set())
                 obs = Observation(
                     t=now, ok=ok, live=bool(s), stream_id=s["id"] if s else None,
                     game_id=s.get("game_id") if s else None, game_name=s.get("game_name") if s else None,
@@ -113,8 +99,8 @@ class Monitor:
                 prev_obs_kind = None
                 if r["meta_fresh_at"]:
                     prev_obs_kind = eligibility.classify(
-                        Observation(t=0, ok=True, live=bool(r["live"]), game_id=r["game_id"]), cat_id)
-                    if r["live"] and r["game_id"] != cat_id and r["stream_id"] == obs.stream_id:
+                        Observation(t=0, ok=True, live=bool(r["live"]), game_id=r["game_id"]), ids)
+                    if r["live"] and r["game_id"] not in ids and r["stream_id"] == obs.stream_id:
                         prev_kind = "other_category"
                     elif not r["live"]:
                         prev_kind = "offline"
@@ -124,9 +110,9 @@ class Monitor:
                     (r["login"], now, int(ok), int(obs.live), obs.stream_id, obs.game_id, obs.game_name,
                      s.get("title") if s else None, s.get("viewer_count") if s else None, err),
                 )
-                interval_id = eligibility.apply_observation(self.conn, r["login"], obs, cat_id, r["meta_fresh_at"], prev_kind)
+                interval_id = eligibility.apply_observation(self.conn, r["login"], obs, ids, r["meta_fresh_at"], prev_kind)
                 if ok:
-                    kind = eligibility.classify(obs, cat_id)
+                    kind = eligibility.classify(obs, ids)
                     if kind != prev_obs_kind:
                         db.event(self.conn, "state", r["login"], {"from": prev_obs_kind, "to": kind,
                                                                   "game": obs.game_name, "stream": obs.stream_id})
@@ -152,7 +138,7 @@ class Monitor:
         prefs = control.load(self.conn)
         control.expire(self.conn, rows, prefs)
         rank, blocked = control.ranks(rows, prefs)
-        # (a stream the owner skipped was in GTA VI; it counts again as soon as the skip ends)
+        # (a stream the owner skipped was in their category; it counts again as soon as the skip ends)
         eligible = [r["login"] for r in rows if r["state"] in ("eligible", "recording", "starting", "waiting_capacity",
                                                                  "off_by_owner", "skipped_by_owner")
                     and r["live"] and fresh[r["login"]] and r["login"] not in blocked]
@@ -211,6 +197,11 @@ class Monitor:
             log.exception("tick failed")
             db.event(self.conn, "monitor_error", detail=f"{type(exc).__name__}: {exc}"[:300])
         self.admit()
+        try:
+            for st in watch.finish_removals(self.conn, self.cfg):
+                log.info("removed streamer %s: %s", st["login"], st)
+        except Exception:
+            log.exception("finishing a streamer removal failed")
         now = time.time()
         if now - self.last_resource >= 30:
             try:

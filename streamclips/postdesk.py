@@ -122,7 +122,7 @@ def why_lines(c, p) -> list[tuple[str, str]]:
         rows = [("Twitch top clip", f"\"{tw.get('title', '')}\", {tw.get('views', 0)} views, clipped by "
                                     f"{tw.get('clipped_by') or 'a viewer'}"),
                 ("Why this one", f"picked at random from ranks {tw.get('ranks', ['?', '?'])[0]} to "
-                                 f"{tw.get('ranks', ['?', '?'])[1]} of the day's {tw.get('moments', 0)} GTA VI moments "
+                                 f"{tw.get('ranks', ['?', '?'])[1]} of the day's {tw.get('moments', 0)} top-clip moments "
                                  f"by views (this one: rank {tw.get('rank')})"),
                 ("Original", tw.get("url", ""))]
     else:
@@ -132,7 +132,8 @@ def why_lines(c, p) -> list[tuple[str, str]]:
     if fl:
         names = {"raid": "a raid arrived", "giftbomb": "gifted subs", "short_setup": "little lead-in before the moment",
                  "clamped_media_gap": "cut short by a gap in the recording", "timeline_rebased": "stream timeline repaired",
-                 "clamped_start_eligibility": "start trimmed to GTA VI time", "clamped_end_eligibility": "end trimmed to GTA VI time"}
+                 "clamped_start_eligibility": "start trimmed to time in their category",
+                 "clamped_end_eligibility": "end trimmed to time in their category"}
         rows.append(("Notes", ", ".join(names.get(f, f) for f in fl)))
     if p is not None and p["llm_score"]:
         rows.append(("Model rating", f"{p['llm_score']:.0f}/10: {p['llm_reason'] or ''}"))

@@ -17,7 +17,7 @@ const firstUnrated = computed(() => data.value?.items.find(i => !i.verdict)?.id)
       <LoadError v-if="error" :message="error.message" @retry="refresh()" />
       <template v-else-if="data">
         <p class="text-sm text-muted">
-          Random 60 s windows from recorded GTA VI time with no chat spike nearby. Mark any that contain a moment worth clipping: that
+          Random 60 s windows from recorded time with no chat spike nearby. Mark any that contain a moment worth clipping: that
           measures what the detector misses.
         </p>
         <UButton v-if="firstUnrated" :to="`/e/${encodeURIComponent(firstUnrated)}`" label="Rate the next unrated window" icon="i-lucide-play" block size="lg" />

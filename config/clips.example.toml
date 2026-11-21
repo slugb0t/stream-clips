@@ -7,7 +7,7 @@
 # Public client ID of the Twitch developer app (not a secret). Public client type,
 # device code flow, scope user:read:chat only.
 client_id = "REPLACE_ME"
-category_name = "Grand Theft Auto VI"
+category_name = "Grand Theft Auto VI"  # the default category for every streamer
 excluded_category_names = ["Grand Theft Auto V"]
 poll_interval_s = 20
 
@@ -98,7 +98,8 @@ port = 8090
 # shortlist_moment_s = 300
 # slots = ["12:00", "16:00", "19:00", "21:30"]
 # autopick_at = "18:00"
-# hashtag_pool = ["#gtavi", "#gta6clips", "#twitchclips", "#gamingclips", "#gaming", "#funnymoments"]
+# hashtag_pool = ["#gtavi", "#gta6clips", "#twitchclips", "#gamingclips", "#gaming", "#funnymoments"]  # default category
+# other_hashtag_pool = ["#twitchclips", "#gamingclips", "#gaming", "#funnymoments"]  # every other category
 # channel_tags = { kaicenat = "#KaiCenat" }
 
 [cleanup]
@@ -134,8 +135,10 @@ port = 8090
 # auto_publish = "off"  # "approved", or "all" to include auto-picks
 # min_gap_min = 120
 
-# Channels to watch, in priority order. Only verified GTA VI intervals are recorded,
-# and at most capture.max_recordings at once.
+# The first watch list, in priority order: imported into the database on the first start only.
+# After that, add and remove streamers (and pick their categories) on the review site's
+# Streamers page. Only verified intervals in a streamer's categories (category_name above to
+# start) are recorded, and at most capture.max_recordings at once.
 [[channels]]
 login = "ishowspeed"
 display = "ishowspeed"

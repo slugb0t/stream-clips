@@ -202,7 +202,7 @@ def main(argv=None) -> int:
     sp.add_argument("candidate")
     sp = sub.add_parser("rerender", help="render a candidate again with the current settings")
     sp.add_argument("candidate")
-    sp = sub.add_parser("remove-streamer", help="delete everything of a streamer taken off [[channels]] (clips, "
+    sp = sub.add_parser("remove-streamer", help="delete everything of a streamer taken off the watch list (clips, "
                                                 "recordings, chat); keeps database rows for history")
     sp.add_argument("login")
     sp.add_argument("--dry-run", action="store_true")
@@ -269,8 +269,9 @@ def main(argv=None) -> int:
     elif args.cmd == "init-db":
         conn = db.connect(cfg["paths"]["state_db"])
         db.init(conn)
-        from .monitor import sync_channels
-        sync_channels(conn, cfg)
+        from . import watch
+        watch.seed(conn, cfg)  # [[channels]] seeds the watch list once; later changes come from the site
+        watch.seed_categories(conn, cfg)
         print("ok")
     elif args.cmd == "auth":
         from . import twitch
@@ -338,7 +339,7 @@ def main(argv=None) -> int:
             return 0
         helix = Helix(TokenProvider(cfg["twitch"]["client_id"], cfg["paths"]["token_file"], owner=False))
         st = topclips.run(conn, cfg, helix, revision(), dry_run=args.dry_run)
-        print(f"{st['moments']} GTA VI moments in the window; ranks {cfg['topclips']['rank_from']} to "
+        print(f"{st['moments']} moments in the window; ranks {cfg['topclips']['rank_from']} to "
               f"{cfg['topclips']['rank_to']}: {st['pool']}, usable {st['eligible']} (skipped {st['skipped']})")
         for p in st["picked"]:
             print(f"  #{p['rank']:<4} {p['login']:15} {p['views']:>6} views {p['seconds']:>3}s  {p.get('id') or p.get('error') or '(dry run)'}"

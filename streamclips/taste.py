@@ -48,7 +48,7 @@ TAGS_BAD = [
     ("caption_errors", "Captions wrong or wrong language"),
     ("audio_issue", "Audio problem"),
     ("bad_crop", "Layout or crop wrong"),
-    ("off_topic", "Not GTA VI"),
+    ("off_topic", "Wrong game or off topic"),
     ("duplicate", "Duplicate"),
     ("inappropriate", "Inappropriate (nudity, slurs)"),
     ("streamer", "Not this streamer's best"),

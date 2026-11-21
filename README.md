@@ -1,7 +1,8 @@
 # stream-clips
 
 Self-hosted pipeline that watches a list of Twitch channels, records only the time they
-spend in one verified category (configured for **Grand Theft Auto VI**), detects chat
+spend in their verified categories (**Grand Theft Auto VI** by default, more per streamer
+on the Streamers page), detects chat
 activity spikes per channel and turns them into captioned 1080x1920 portrait clips for
 manual review. A post desk drafts captions and hashtags for each clip with a local
 language model and keeps a daily posting plan. Everything runs locally: no paid APIs,
@@ -27,8 +28,9 @@ flowchart LR
   uses EventSub message timestamps. Both are Twitch clocks, so alignment does not drift
   with download arrival. Missing spans are stored as explicit gaps (`missed_segments`,
   `ad`, `recorder_restart`, `pdt_jump`, `chat_disconnected`, `chat_restart`).
-- **Eligibility**: only the verified category ID counts. Intervals run from the first to
-  the last observation in the category; edges caused by a category change are trimmed by
+- **Eligibility**: only each streamer's verified category IDs count. Intervals run from the first to
+  the last observation in one category; edges caused by a category change (also between two of
+  their categories) are trimmed by
   `boundary_margin_s`. Candidates are clamped to these spans. Stale metadata never
   extends an interval.
 - **Detection** (per channel): 10 s windows every 1 s, per-sender cap, median baseline of
@@ -55,7 +57,7 @@ flowchart LR
   measurement differs, the stream's undecided clips from the last 6 hours render again.
   Boxes under `[render.channels.*]` are only used until the first measurement.
 - **Twitch top clips** (`topclips.*`, `clips-topclips.timer`): once a day after 08:00, every
-  watched streamer's GTA VI Twitch clips of the past 24 hours are ranked together by views
+  watched streamer's Twitch clips of the past 24 hours in their categories are ranked together by views
   (several clips of the same moment count as one), ranks 50 to 100 form the pool, and 5 are
   picked at random (at most 2 per streamer; skipping moments already used, moments our own
   recordings already clipped, and clips under 10 s). They are downloaded with streamlink and
@@ -190,7 +192,7 @@ U "not sure" on the pilot's clip review). Dark by default, with a light mode.
 | `/posts` | Getting clips posted: the day's shortlist to review, held-back drafts and every other status; filter by streamer, sort by score, chat spike, chatters, model rating, newest or shortest |
 | `/p/<clip>` | Player, why the clip was made, caption options (picking one fills the caption), edit caption and hashtags, good and bad tags, approve, reject, redraft with a note, mark posted, Done |
 | `/queue` | Approved posts not yet Done, with the full post text, copy, share, download and Done (one or ticked) |
-| `/streamers` | Who records, who waits for a slot; per streamer Auto, Favorite or Never, "Record instead of" a recording streamer, "Stop for this stream", and the taste effect |
+| `/streamers` | The watch list: Add (checks the Twitch account, pick categories), each streamer's categories, Remove (shows what gets deleted first). Who records, who waits for a slot; per streamer Auto, Favorite or Never, "Record instead of" a recording streamer, "Stop for this stream", and the taste effect. Each category's name in captions and hashtag |
 | `/status` | Pilot run, heartbeats, channels, candidates in the last 24 hours, disk and recent events |
 | `/review`, `/c/<clip>` | Pilot review: the pilot's daily random review set and all candidates, rated with the same verdicts and tags |
 | `/eval`, `/e/<window>` | The pilot's missed-moment check |
@@ -205,7 +207,10 @@ The API (JSON; writes are `POST` with a JSON object body):
 | `GET /api/posts`, `GET /api/posts/<clip>`, `GET /api/feedback` | Posts list (`status`, `channel`, `sort`, `offset`, `limit`), one clip with its place in the list, caption feedback |
 | `POST /api/posts/<clip>` | `{"action": "approve" \| "reject" \| "save" \| "unplan" \| "done" \| "regen" \| "feedback" \| "draft_now" \| "posted" \| "stats" \| "ig_publish", ...}`; with `filters` the reply names the `next` clip |
 | `GET /api/queue`, `POST /api/queue/done` | The posting plan; Done for several clips (`{"ids": [...]}`) |
-| `GET /api/streamers`, `POST /api/streamers` | Streamer rows; `{"action": "mode" \| "swap" \| "skip" \| "record_now" \| "clear" \| "measure", "login": ...}` |
+| `GET /api/streamers`, `POST /api/streamers` | Streamer rows, streamers being removed, categories in use; `{"action": "mode" \| "swap" \| "skip" \| "record_now" \| "clear" \| "measure" \| "add" \| "remove" \| "categories", "login": ..., "categories": [{"id": ...}]}` |
+| `GET /api/streamers/<login>/removal` | What removing them deletes (clips, open posts, GB) |
+| `GET /api/twitch/user?login=`, `GET /api/twitch/categories?q=` | Account check and category search on Twitch, for adding a streamer |
+| `POST /api/categories/<id>` | `{"short", "tag"}`: a category's name in captions and its hashtag |
 | `GET /api/review`, `GET /api/candidates/<clip>`, `POST /api/candidates/<clip>/review`, `POST /api/candidates/<clip>/story` | Pilot review and ratings |
 | `GET /api/eval`, `GET /api/eval/<window>`, `POST /api/eval/<window>/review` | Missed-moment check |
 | `GET /api/reports` | Report files |
@@ -217,7 +222,20 @@ from outside. Without a `webui/` folder (a Python-only checkout) `/` shows the c
 
 ## Recording choices and clip clean-up
 
-- **Streamers page**: Favorite streamers get a recording slot first whenever they play GTA VI,
+- **Watch list** (`watch.py`): lives in the database (`channels.enabled`); `[[channels]]` in the
+  config only seeds it on the first start. **Add** on the Streamers page checks the account on
+  Twitch and saves its Twitch id; the streamer goes last in the priority order and is
+  recorded in the default category unless others are picked (Twitch category search). Each
+  clip remembers its category (`candidates.game_id`): captions say "playing <name in
+  captions>" (or "streaming in" for Just Chatting and the like), posts start with the
+  category's hashtag, and the hashtag pool is `posts.hashtag_pool` for the default category
+  and `posts.other_hashtag_pool` for the rest. **Remove** shows what goes, stops watching at
+  once (their clips and open posts leave every list) and the monitor deletes their files
+  once nothing of theirs records or renders, as `clips remove-streamer` does. Recorder units
+  need root: the site writes `/var/lib/clips/watchlist.stamp`, and `clips-recorders.path`
+  runs `deploy/recorders.sh`, which reads the watched logins as the clips user and starts or
+  stops `clips-record@<login>` (also every 5 minutes from `clips-recorders.timer`).
+- **Streamers page**: Favorite streamers get a recording slot first whenever they are live in their category,
   taking it from an Auto streamer; Never is never recorded. "Record instead of X" and "Stop
   for this stream" last until that stream ends. Otherwise a running recording is never
   stopped for another one. Stored in `channel_prefs`; the monitor applies them on its next
@@ -352,7 +370,8 @@ endpoint, so nothing on the host needs a public link.
 | Clip clean-up | `clips cleanup --dry-run` (also runs with retention) |
 | Taste per streamer | `clips taste` |
 | Webcam per streamer | `clips layout` (latest measurements), `clips layout --measure <login>` (measure again while recording) |
-| Stop watching a streamer | Remove their `[[channels]]` entry, `systemctl restart clips-monitor`, `systemctl disable --now clips-record@<login>`, then `clips remove-streamer <login> --dry-run` and without `--dry-run`: deletes their clips, raw recording, chat archive and webcam frames, takes their clips off Posts, the queue and the taste signal; database rows stay for history |
+| Add a streamer | Streamers page, Add: checks the Twitch account, pick categories; `clips-recorders.path` starts `clips-record@<login>` within seconds (`journalctl -u clips-recorders`) |
+| Stop watching a streamer | Streamers page, the streamer's menu, Remove: stops recording at once, then deletes their clips, raw recording, chat archive and webcam frames, takes their clips off Posts, the queue and the taste signal; database rows stay for history. `clips remove-streamer <login> [--dry-run]` does the same purge for a streamer no longer watched |
 | Twitch top clips | `clips topclips --dry-run` (show picks), `clips topclips` (make them now, even if already done today); timer: `systemctl list-timers clips-topclips.timer` |
 
 `pct exec` does not put `/usr/local/bin` on PATH: use `/usr/local/bin/clips` there.

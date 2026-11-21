@@ -14,14 +14,21 @@ import urllib.parse
 
 from pathlib import Path
 
-from . import control, db, eligibility, layout, taste
+from . import control, db, eligibility, layout, taste, watch
 
 STATE_LABEL = {
     "recording": "Recording", "starting": "Starting to record", "waiting_capacity": "Waiting for a slot",
-    "eligible": "Live in GTA VI", "other_category": "Live, other game", "offline": "Offline",
+    "eligible": "Live in their category", "other_category": "Live, other game", "offline": "Offline",
     "metadata_stale": "No fresh Twitch data", "unresolved": "Unknown login",
     "off_by_owner": "Off (your choice)", "skipped_by_owner": "Skipped this stream (your choice)",
 }
+
+def state_label(state: str, game: str | None = None) -> str:
+    """"Live in Minecraft" when the game is known, else the plain label."""
+    if state == "eligible" and game:
+        return f"Live in {game}"
+    return STATE_LABEL.get(state, state)
+
 
 CSS = """
 .srow{padding:12px 0;border-bottom:1px solid var(--line)}.srow .top{display:flex;gap:8px;align-items:baseline;flex-wrap:wrap}
@@ -90,7 +97,7 @@ def page(app, msg: str = "") -> tuple[str, str]:
         p = prefs.get(login, {})
         t = tab.get(login, {"approved": 0, "rejected": 0, "factor": 1.0})
         state = r["state"] or ""
-        label = STATE_LABEL.get(state, state)
+        label = state_label(state, r["game_name"])
         cls = "on" if state in ("recording", "starting") else "wait" if state == "waiting_capacity" else ""
         extra = []
         if p.get("swap_in") and p["swap_in"] == r["stream_id"]:
@@ -152,9 +159,10 @@ def page(app, msg: str = "") -> tuple[str, str]:
                f"clips start and end; they do not move the cuts yet.</p>")
     body = (f"<style>{CSS}</style><h1>Streamers</h1>{note}"
             f"<p class=mut>{len(recording)} of {slots} recording slots in use. <b>Favorite</b> streamers get a slot first "
-            f"whenever they play GTA VI; <b>Never</b> is never recorded. \"Record instead\" and \"Stop for this stream\" last "
+            f"whenever they are live in one of their categories; <b>Never</b> is never recorded. \"Record instead\" and \"Stop for this stream\" last "
             f"until that stream ends. Changes apply within about {poll} seconds. Your approvals, rejections and ratings set each "
-            f"streamer's clip budget and share of recording time.</p>{''.join(out)}{learned}")
+            f"streamer's clip budget and share of recording time.</p><p class=mut>Add or remove streamers and choose their "
+            f"categories on the app's Streamers page.</p>{''.join(out)}{learned}")
     return "Streamers", body
 
 
@@ -168,6 +176,15 @@ def handle(app, form: dict, source: str) -> tuple[bool, str]:
         return str(v).strip()
 
     action, login = q("action"), q("login").lower()
+    if action in ("add", "categories"):
+        try:
+            if action == "add":
+                return watch.add(conn, app.cfg, app.helix(), q("login"), form.get("categories"), source)
+            return watch.set_categories(conn, app.cfg, app.helix(), login, form.get("categories"), source)
+        except Exception as exc:  # Twitch unreachable, token missing
+            return False, f"Twitch check failed ({type(exc).__name__}); try again in a minute"
+    if action == "remove":
+        return watch.remove(conn, app.cfg, login, source)
     if action == "mode":
         return control.set_mode(conn, login, q("mode"), source)
     if action == "swap":

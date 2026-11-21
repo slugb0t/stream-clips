@@ -12,7 +12,7 @@ REL=/opt/clips/releases/$REV
 
 ln -sfn "$REL" /opt/clips/current.new && mv -T /opt/clips/current.new /opt/clips/current
 install -m 0755 "$REL/deploy/clips" /usr/local/bin/clips
-install -m 0644 "$REL"/systemd/*.service "$REL"/systemd/*.timer /etc/systemd/system/
+install -m 0644 "$REL"/systemd/*.service "$REL"/systemd/*.timer "$REL"/systemd/*.path /etc/systemd/system/
 install -m 0640 -o root -g clips "$REL/deploy/clips.env" /etc/clips/clips.env
 systemctl daemon-reload
 
@@ -20,7 +20,7 @@ systemctl daemon-reload
 LOGINS=$(/usr/local/bin/clips status --json | /var/cache/clips/venv/bin/python -c 'import json,sys; print(" ".join(c["login"] for c in json.load(sys.stdin)["channels"]))')
 ACTIVE=$(/usr/local/bin/clips status --json | /var/cache/clips/venv/bin/python -c 'import json,sys; print(" ".join(c["login"] for c in json.load(sys.stdin)["channels"] if c["desired"]))')
 
-systemctl enable -q clips-monitor clips-chat clips-worker clips-web clips-posts clips-report.timer clips-retention.timer clips-backup-state.timer clips-topclips.timer
+systemctl enable -q clips-monitor clips-chat clips-worker clips-web clips-posts clips-report.timer clips-retention.timer clips-backup-state.timer clips-topclips.timer clips-recorders.path clips-recorders.timer
 systemctl restart clips-monitor clips-chat clips-worker clips-web clips-posts
 systemctl start clips-report.timer clips-retention.timer clips-backup-state.timer clips-topclips.timer
 for l in $LOGINS; do
@@ -36,6 +36,11 @@ for u in $(systemctl list-units --all --plain --no-legend 'clips-record@*' | awk
   l=${u#clips-record@}; l=${l%.service}
   [[ " $LOGINS " == *" $l "* ]] || { systemctl disable -q --now "$u"; echo "disabled $u"; }
 done
+# Between deploys the review site writes this file when the watch list changes, and
+# clips-recorders.path starts or stops recorder units (deploy/recorders.sh). Started after the
+# loop above, so it never sees a recorder in the middle of its restart.
+[ -e /var/lib/clips/watchlist.stamp ] || runuser -u clips -- touch /var/lib/clips/watchlist.stamp
+systemctl start clips-recorders.path clips-recorders.timer
 
 runuser -u clips -- sqlite3 /var/lib/clips/state.db \
   "INSERT INTO events(t,kind,detail) VALUES(unixepoch('subsec'),'deploy','$REV')"

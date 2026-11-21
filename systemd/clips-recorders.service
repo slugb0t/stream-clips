@@ -1,0 +1,9 @@
+[Unit]
+Description=Clips recorder units to match the watch list (deploy/recorders.sh)
+After=clips-monitor.service
+
+[Service]
+Type=oneshot
+ExecStart=/bin/bash /opt/clips/current/deploy/recorders.sh
+PrivateTmp=yes
+ProtectHome=yes

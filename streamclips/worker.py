@@ -18,7 +18,7 @@ import time
 from datetime import datetime
 from pathlib import Path
 
-from . import caption_style, caption_text, db, eligibility, layout, media, render, speaker, taste, topclips
+from . import caption_style, caption_text, db, eligibility, layout, media, render, speaker, taste, topclips, watch
 from .asr import ASR
 from .captions import build_cues, write_ass, write_srt
 from .config import Config
@@ -112,7 +112,8 @@ class Worker:
             if clamped[1] < cand["src_end"] - 0.01:
                 flags.append("clamped_end_eligibility")
             self._set(cand["id"], status="media_ready", clamp_start=clamped[0], clamp_end=clamped[1],
-                      eligible_interval_id=interval["id"], flags=json.dumps(sorted(set(flags))))
+                      eligible_interval_id=interval["id"], flags=json.dumps(sorted(set(flags))),
+                      game_id=interval["game_id"])  # the clip's category: caption wording and hashtags
 
     # -- stage 2: snippet extraction (light lane) ----------------------------
     def extract_one(self) -> bool:
@@ -261,7 +262,7 @@ class Worker:
         snip_len = cand["snippet_end"] - t0
         shift = float(c["refine_max_shift_s"])
         s_rel, e_rel = cand["clamp_start"] - t0, cand["clamp_end"] - t0
-        if topclips.is_top(cand):  # a downloaded Twitch clip: all of it (Twitch's category says GTA VI)
+        if topclips.is_top(cand):  # a downloaded Twitch clip: all of it (Twitch's category is one of theirs)
             interval, span = None, (t0, cand["snippet_end"])
         else:
             interval = self.conn.execute("SELECT * FROM eligible_intervals WHERE id=?",
@@ -285,7 +286,7 @@ class Worker:
         (cdir / "transcript.json").write_text(json.dumps(tr, ensure_ascii=False))
 
         # Speech-aware boundaries: do not start or stop mid-sentence, never move the
-        # reaction outside the clip, never leave the verified GTA VI span.
+        # reaction outside the clip, never leave the verified category span.
         r_s, r_e = s_rel, e_rel
         for seg in tr["segments"]:
             if seg["start"] < r_s < seg["end"] and r_s - seg["start"] <= shift:
@@ -381,9 +382,11 @@ class Worker:
         day = datetime.fromtimestamp(cand["media_onset"]).strftime("%Y-%m-%d")
         disp = self.conn.execute("SELECT COALESCE(resolved_name, display, login) FROM channels WHERE login=?",
                                  (cand["login"],)).fetchone()[0]
+        game = watch.game_for(self.conn, self.cfg, cand["game_id"])
+        tags = " ".join(dict.fromkeys([*game["tags"], *(["#GTAVI"] if game["default"] else [])]))
         (cdir / f"{prefix}post.txt").write_text(
-            f"{disp} | GTA VI\n\nClip from twitch.tv/{cand['login']} ({day}).\n"
-            f"#GTA6 #GTAVI #{cand['login']}\n\n"
+            f"{disp} | {game['short']}\n\nClip from twitch.tv/{cand['login']} ({day}).\n"
+            f"{tags} #{cand['login']}\n\n"
             f"[Check clipping permission before posting. Candidate {cand['id']}]\n", encoding="utf-8")
         shutil.rmtree(work, ignore_errors=True)
         self._set(cand["id"], status="ready", status_reason=None, refined_start=refined_start, refined_end=refined_end,

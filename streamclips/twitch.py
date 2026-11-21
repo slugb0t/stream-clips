@@ -190,6 +190,19 @@ class Helix:
     def games_by_name(self, names: list[str]) -> list[dict]:
         return self._get("games", [("name", n) for n in names]).get("data", [])
 
+    def games_by_id(self, ids: list[str]) -> list[dict]:
+        return self._get("games", [("id", i) for i in ids[:100]]).get("data", []) if ids else []
+
+    def search_categories(self, query: str, first: int = 10) -> list[dict]:
+        return self._get("search/categories", [("query", query), ("first", str(first))]).get("data", [])
+
+    def channels(self, broadcaster_ids: list[str]) -> list[dict]:
+        """Channel info: the current or last category (game_id, game_name) and title."""
+        out = []
+        for i in range(0, len(broadcaster_ids), 100):
+            out += self._get("channels", [("broadcaster_id", b) for b in broadcaster_ids[i : i + 100]]).get("data", [])
+        return out
+
     def streams(self, user_ids: list[str]) -> list[dict]:
         out = []
         for i in range(0, len(user_ids), 100):
