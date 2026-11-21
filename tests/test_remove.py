@@ -41,12 +41,12 @@ class RemoveTest(unittest.TestCase):
         self.conn.close()
         self.tmp.cleanup()
 
-    def test_refused_while_configured(self):
-        self.cfg["channels"].append({"login": "Peanut"})
+    def test_refused_while_watched(self):
         with self.assertRaises(ValueError):
-            cleanup.remove_streamer(self.conn, self.cfg, "peanut")
+            cleanup.remove_streamer(self.conn, self.cfg, "Peanut")
 
     def test_removes_everything_but_history(self):
+        self.conn.execute("UPDATE channels SET enabled=0 WHERE login='peanut'")  # taken off the watch list
         self.assertEqual(set(taste.labeled(self.conn)), {"p2", "p3", "k1"})
         dry = cleanup.remove_streamer(self.conn, self.cfg, "peanut", dry_run=True)
         self.assertEqual((dry["clips"], dry["posts"], dry["in_progress"]), (3, 2, 1))

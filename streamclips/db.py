@@ -8,7 +8,7 @@ import sqlite3
 import time
 from pathlib import Path
 
-SCHEMA_VERSION = 6
+SCHEMA_VERSION = 7
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT, updated_at REAL);
@@ -182,6 +182,13 @@ CREATE TABLE IF NOT EXISTS layout_requests (login TEXT PRIMARY KEY, t REAL, reas
 CREATE TABLE IF NOT EXISTS channel_prefs (
   login TEXT PRIMARY KEY, mode TEXT DEFAULT 'auto', swap_in TEXT, skip TEXT, updated_at REAL, updated_by TEXT
 );
+
+-- Twitch categories a streamer is recorded in (watch.py). short: the name used in captions and
+-- prompts; tag: the hashtag every post of the category starts with.
+CREATE TABLE IF NOT EXISTS categories (id TEXT PRIMARY KEY, name TEXT NOT NULL, short TEXT, tag TEXT, added_at REAL);
+CREATE TABLE IF NOT EXISTS channel_categories (
+  login TEXT, category_id TEXT, added_at REAL, PRIMARY KEY (login, category_id)
+);
 """
 
 # Columns added after the first release: (table, column, type). Added in place, never dropped.
@@ -193,6 +200,11 @@ COLUMNS = (
     ("candidates", "source_info", "TEXT"),  # JSON: url, title, views, rank, clipped_by, same_moment
     ("post_feedback", "reasons", "TEXT"),  # JSON list of reject reasons
     ("reviews", "page", "TEXT"),  # where the rating was given: review (pilot page, also NULL) or posts
+    ("candidates", "game_id", "TEXT"),  # the Twitch category of the clip; NULL (older clips): the default one
+    ("channels", "added_at", "REAL"),  # watch list (watch.py): when and by whom a streamer was added
+    ("channels", "added_by", "TEXT"),
+    ("channels", "removed_at", "REAL"),  # taken off the watch list; their content is purged by the monitor
+    ("channels", "purged_at", "REAL"),  # when that purge finished
 )
 
 

@@ -184,20 +184,22 @@ def _rmtree(d: Path, dry_run: bool) -> int:
     return size
 
 
-def remove_streamer(conn, cfg, login: str, dry_run: bool = False) -> dict:
-    """Everything of a streamer the owner no longer wants (`clips remove-streamer`). Their clips
-    leave Posts, the queue, auto-picks, the review lists and the taste signal (database rows stay
-    with status 'removed', so pilot history and reports still add up). Deleted: their clip
-    folders, raw recording, chat archive, miss-check windows and webcam frames. Refused while
-    they are still in the config's channel list, which would bring them back."""
+def remove_streamer(conn, cfg, login: str, dry_run: bool = False, check_watched: bool = True) -> dict:
+    """Everything of a streamer the owner no longer wants (Remove on the Streamers page, through
+    watch.finish_removals, or `clips remove-streamer`). Their clips leave Posts, the queue,
+    auto-picks, the review lists and the taste signal (database rows stay with status 'removed',
+    so pilot history and reports still add up). Deleted: their clip folders, raw recording, chat
+    archive, miss-check windows and webcam frames. Refused while they are still watched."""
     login = login.lower()
-    if login in cfg.channel_logins():
-        raise ValueError(f"{login} is still under [[channels]] in the config: remove them there first")
+    if check_watched and conn.execute("SELECT 1 FROM channels WHERE login=? AND enabled=1", (login,)).fetchone():
+        raise ValueError(f"{login} is still on the watch list: remove them on the Streamers page first")
     media = Path(cfg["paths"]["media_root"]).resolve()
     now = time.time()
     st = {"login": login, "clips": 0, "in_progress": 0, "posts": 0, "eval_windows": 0, "gb": 0.0}
     freed = 0
-    for r in conn.execute("SELECT id, status, dir FROM candidates WHERE login=? AND status<>'removed'", (login,)).fetchall():
+    # (clips watch.remove already took off the lists are 'removed' without purged_at: files still there)
+    for r in conn.execute("SELECT id, status, dir FROM candidates WHERE login=? AND (status<>'removed' OR purged_at IS NULL)",
+                          (login,)).fetchall():
         if r["status"] == "processing":  # the worker finishes it first; run again afterwards
             st["in_progress"] += 1
             continue
