@@ -54,7 +54,8 @@ JS = """
 function composeText(cap, tags, credit){return [cap.trim(), [credit, tags.trim()].filter(Boolean).join('\\n')].filter(Boolean).join('\\n\\n');}
 function refresh(){const c=document.getElementById('caption'),t=document.getElementById('tags'),p=document.getElementById('preview');
  if(c&&t&&p){p.value=composeText(c.value,t.value,p.dataset.credit);document.getElementById('count').textContent=c.value.length;}}
-function pick(el){document.getElementById('caption').value=el.value;document.getElementById('draft').value=el.value;refresh();}
+// Not called pick(): inside a form, an inline onclick finds the form's field named pick first.
+function useOption(el){document.getElementById('caption').value=el.value;document.getElementById('draft').value=el.value;refresh();}
 async function copyText(id,btn){const el=document.getElementById(id);try{await navigator.clipboard.writeText(el.value);}catch(e){
  el.focus();el.select();el.setSelectionRange(0,99999);document.execCommand('copy');}btn.textContent='Copied';setTimeout(()=>btn.textContent='Copy text',1500);}
 async function shareVideo(url,name,btn){btn.textContent='Preparing...';try{const r=await fetch(url);const b=await r.blob();
@@ -337,7 +338,7 @@ def post_page(app, cid: str, lq: dict | None = None, did: str = "", last: str = 
         options = _jl(p["options"], [])
         tags = " ".join(_jl(p["hashtags"], []))
         caption = p["caption"] or (options[0] if options else "")
-        opts = "".join(f"<label class=opt><input type=radio name=pick value=\"{html.escape(o)}\" onclick='pick(this)' "
+        opts = "".join(f"<label class=opt><input type=radio name=pick value=\"{html.escape(o)}\" onclick='useOption(this)' "
                        f"{'checked' if o == caption else ''}>{html.escape(o)}</label>" for o in options)
         credit = pc["credit"].format(login=c["login"]) if pc.get("credit") else ""
         status = STATUS_LABEL.get(p["status"], p["status"])
