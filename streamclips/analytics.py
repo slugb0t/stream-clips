@@ -649,10 +649,18 @@ def read_step(conn, cfg, llm, state: dict, now: float | None = None) -> bool:
     try:
         out = llm.chat_json(READ_SYSTEM, user, READ_SCHEMA, [url], temperature=0.0, max_tokens=300)
     except LLMUnavailable as exc:
+        retried = state.setdefault("retried", set())
+        if type(exc) is LLMUnavailable and r["id"] not in retried:
+            # The server did not start. llama-server now and then crashes while loading and
+            # starts fine the next time, so try once more before giving up.
+            retried.add(r["id"])
+            conn.execute("UPDATE stat_reads SET status='queued' WHERE id=?", (r["id"],))
+            log.warning("screenshot read %s: model did not start (%s), trying again", r["id"], exc)
+            return True
         msg = f"The caption model could not read it ({str(exc)[:120]}). Type the numbers instead."
         conn.execute("UPDATE stat_reads SET status='failed', done_at=?, error=? WHERE id=?", (time.time(), msg, r["id"]))
-        if type(exc) is LLMUnavailable:  # the server cannot start: do not keep trying for a while
-            state["backoff_until"] = time.time() + 300
+        if type(exc) is LLMUnavailable:  # it cannot start: fail the next ones at once for a minute
+            state["backoff_until"] = time.time() + 60
             state["error"] = msg
         log.warning("screenshot read %s failed: %s", r["id"], exc)
         return True

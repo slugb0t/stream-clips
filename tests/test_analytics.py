@@ -265,12 +265,36 @@ class StoreTest(unittest.TestCase):
         _, _, r2 = analytics.queue_read(self.conn, self.cfg, "c1", img, None)
         _, _, r3 = analytics.queue_read(self.conn, self.cfg, "c1", img, None)
         down = Model(exc=LLMUnavailable("only 2.0 GB GPU memory free"))
-        self.assertTrue(analytics.read_step(self.conn, self.cfg, down, state))
+        self.assertTrue(analytics.read_step(self.conn, self.cfg, down, state))  # did not start: queued again
+        self.assertEqual(self.conn.execute("SELECT status FROM stat_reads WHERE id=?", (r2,)).fetchone()[0], "queued")
+        self.assertTrue(analytics.read_step(self.conn, self.cfg, down, state))  # failed twice: given up
         self.assertFalse(analytics.read_step(self.conn, self.cfg, down, state))  # waiting: the rest fail at once
         rows = {r["id"]: r for r in self.conn.execute("SELECT * FROM stat_reads WHERE id IN (?,?)", (r2, r3))}
         self.assertEqual({r["status"] for r in rows.values()}, {"failed"})
         self.assertIn("Type the numbers", rows[r2]["error"])
-        self.assertEqual(len(down.calls), 1)
+        self.assertEqual(len(down.calls), 2)
+
+    def test_a_model_crash_on_start_is_tried_again(self):
+        from streamclips.llm import LLMUnavailable
+
+        class Flaky:
+            calls = 0
+
+            def chat_json(self, *a, **kw):
+                Flaky.calls += 1
+                if Flaky.calls == 1:
+                    raise LLMUnavailable("llama-server exited with code -6 while loading")
+                return {"platform": "tiktok", "views": "1.5K", "likes": "", "comments": "", "shares": "", "reposts": "",
+                        "saves": "", "avg_watch": "", "full_watch": ""}
+
+        self.clip("c1")
+        img = "data:image/jpeg;base64," + base64.b64encode(JPEG).decode()
+        _, _, rid = analytics.queue_read(self.conn, self.cfg, "c1", img, None)
+        state: dict = {}
+        while analytics.read_step(self.conn, self.cfg, Flaky(), state):
+            pass
+        r = self.conn.execute("SELECT status, result FROM stat_reads WHERE id=?", (rid,)).fetchone()
+        self.assertEqual((r["status"], json.loads(r["result"])["views"]), ("done", 1500))
 
     def test_classic_stats_form_saves_a_snapshot(self):
         from streamclips import postdesk
