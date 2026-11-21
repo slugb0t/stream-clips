@@ -309,6 +309,7 @@ endpoint, so nothing on the host needs a public link.
 | Clip clean-up | `clips cleanup --dry-run` (also runs with retention) |
 | Taste per streamer | `clips taste` |
 | Webcam per streamer | `clips layout` (latest measurements), `clips layout --measure <login>` (measure again while recording) |
+| Stop watching a streamer | Remove their `[[channels]]` entry, `systemctl restart clips-monitor`, `systemctl disable --now clips-record@<login>`, then `clips remove-streamer <login> --dry-run` and without `--dry-run`: deletes their clips, raw recording, chat archive and webcam frames, takes their clips off Posts, the queue and the taste signal; database rows stay for history |
 | Twitch top clips | `clips topclips --dry-run` (show picks), `clips topclips` (make them now, even if already done today); timer: `systemctl list-timers clips-topclips.timer` |
 
 `pct exec` does not put `/usr/local/bin` on PATH: use `/usr/local/bin/clips` there.
