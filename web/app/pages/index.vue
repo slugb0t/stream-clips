@@ -86,7 +86,7 @@ const diskPct = computed(() => (data.value ? (100 * data.value.disk.raw_gb) / Ma
           </div>
         </section>
 
-        <div class="grid gap-6 lg:grid-cols-2">
+        <div class="grid grid-cols-1 gap-6 lg:grid-cols-2">
           <section>
             <SectionTitle title="Recording now" icon="i-lucide-radio" />
             <div class="space-y-2">

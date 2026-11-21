@@ -129,7 +129,7 @@ const subtitle = computed(() => {
   const p = post.value
   if (!p) return ''
   const pos = p.nav.pos ? `${p.nav.pos} of ${p.nav.total}` : `not in the list (${p.nav.total} there)`
-  return `${dayTime(p.media_onset)} Â· ${Math.round(p.duration_s)}s Â· ${pos}`
+  return `${dayTime(p.media_onset)} · ${Math.round(p.duration_s)}s · ${pos}`
 })
 const statusColor = computed(() => {
   const s = post.value?.status
@@ -159,7 +159,7 @@ const statusColor = computed(() => {
       />
       <LoadError v-if="loadError" :message="loadError" @retry="load()" />
 
-      <div v-if="post" class="grid gap-6 lg:grid-cols-[minmax(0,420px)_minmax(0,1fr)]">
+      <div v-if="post" class="grid grid-cols-1 gap-6 lg:grid-cols-[minmax(0,420px)_minmax(0,1fr)]">
         <!-- the clip -->
         <div class="space-y-3 lg:sticky lg:top-20 lg:self-start">
           <template v-if="!post.video_deleted">
@@ -323,7 +323,7 @@ const statusColor = computed(() => {
           </div>
         </div>
       </div>
-      <div v-else-if="!loadError" class="grid gap-6 lg:grid-cols-[420px_1fr]">
+      <div v-else-if="!loadError" class="grid grid-cols-1 gap-6 lg:grid-cols-[420px_1fr]">
         <USkeleton class="mx-auto aspect-[9/16] h-[62dvh] max-w-full rounded-2xl" />
         <div class="space-y-3">
           <USkeleton class="h-6 w-40" />

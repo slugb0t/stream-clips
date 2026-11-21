@@ -43,7 +43,7 @@ function tone(s: Streamer) {
           "Record instead" and "Stop for this stream" last until that stream ends. Changes apply within about {{ data.poll_s }} seconds.
         </p>
 
-        <div class="grid gap-3 lg:grid-cols-2">
+        <div class="grid grid-cols-1 gap-3 lg:grid-cols-2">
           <div v-for="s in data.streamers" :key="s.login" class="space-y-3 rounded-xl border border-default bg-elevated/40 p-4">
             <div class="flex items-start gap-3">
               <UAvatar :alt="s.name" size="lg" />
@@ -152,7 +152,7 @@ function tone(s: Streamer) {
           </div>
         </section>
       </template>
-      <div v-else class="grid gap-3 lg:grid-cols-2">
+      <div v-else class="grid grid-cols-1 gap-3 lg:grid-cols-2">
         <USkeleton v-for="i in 4" :key="i" class="h-56 rounded-xl" />
       </div>
     </PageBody>

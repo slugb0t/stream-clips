@@ -43,7 +43,7 @@ function stateColor(s: string) {
 
         <section>
           <SectionTitle title="Channels" icon="i-lucide-tv" />
-          <div class="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
+          <div class="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3">
             <div v-for="c in data.channels" :key="c.login" class="rounded-xl border border-default bg-elevated/40 p-3 text-sm">
               <div class="flex items-center gap-2">
                 <span class="flex-1 truncate font-semibold">{{ c.login }}</span>
@@ -60,7 +60,7 @@ function stateColor(s: string) {
           </div>
         </section>
 
-        <div class="grid gap-6 lg:grid-cols-2">
+        <div class="grid grid-cols-1 gap-6 lg:grid-cols-2">
           <section>
             <SectionTitle title="Candidates, last 24 h" icon="i-lucide-scissors" />
             <div class="flex flex-wrap gap-1.5">

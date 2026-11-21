@@ -81,7 +81,7 @@ useClipNav(page, {
     </PageHeader>
     <PageBody>
       <LoadError v-if="loadError" :message="loadError" @retry="load()" />
-      <div v-if="cand" class="grid gap-6 lg:grid-cols-[minmax(0,420px)_minmax(0,1fr)]">
+      <div v-if="cand" class="grid grid-cols-1 gap-6 lg:grid-cols-[minmax(0,420px)_minmax(0,1fr)]">
         <div class="space-y-3 lg:sticky lg:top-20 lg:self-start">
           <template v-if="cand.files">
             <ClipVideo :src="cand.files.video" :poster="cand.files.thumb" />
