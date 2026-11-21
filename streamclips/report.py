@@ -21,7 +21,8 @@ DEFINITIONS = {
     "eligible_s": "verified GTA VI spans (first..last GTA VI observation, edge margins applied) inside the period",
     "observed_live_s": "time between consecutive successful polls (<= 2.5x poll interval apart) where the channel was live",
     "recorded_media_s": "duration of recorded HLS segments (PDT based) inside the period",
-    "accepted": "reviews with verdict accept (latest review per candidate); unrated candidates are not accepted",
+    "accepted": "reviews with verdict accept (latest review per candidate, given on the Review page or, from "
+                "2026-11-20, as a rating on the Posts page); unrated candidates are not accepted",
 }
 
 
@@ -105,7 +106,8 @@ def availability(conn, cfg: Config, t0: float, t1: float, cat_id: str | None) ->
 
 
 def candidate_stats(conn, t0: float, t1: float) -> dict:
-    rows = conn.execute("SELECT * FROM candidates WHERE created_at>=? AND created_at<? AND preset='short'", (t0, t1)).fetchall()
+    rows = conn.execute("SELECT * FROM candidates WHERE created_at>=? AND created_at<? AND preset='short' "
+                        "AND source IS NULL", (t0, t1)).fetchall()  # Twitch top clips are not the detector's
     latest = {}
     for r in conn.execute("SELECT * FROM reviews WHERE kind='candidate' ORDER BY t"):
         latest[r["target_id"]] = r

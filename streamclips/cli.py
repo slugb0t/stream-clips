@@ -110,14 +110,76 @@ def cmd_replay(cfg, args) -> int:
     return 0
 
 
+def _ig(cfg, args) -> int:
+    """`clips ig login|status|publish|logout`. Secrets are read without echo and never printed."""
+    import getpass
+
+    from . import instagram
+
+    icfg = cfg["instagram"]
+    try:
+        if args.ig_cmd == "login":
+            print("Paste the values from the Meta App Dashboard and the Graph API Explorer (input is hidden).")
+            app_id = input("App ID: ").strip()
+            secret = getpass.getpass("App secret: ").strip()
+            token = getpass.getpass("User access token: ").strip()
+            info = instagram.login(icfg, app_id, secret, token, args.username)
+            print(f"Connected @{info['username']} through the Facebook Page '{info['page_name']}'. "
+                  f"Publishing is {'on' if icfg['enabled'] else 'still off (instagram.enabled = false)'}.")
+            return 0
+        if args.ig_cmd == "logout":
+            Path(icfg["token_path"]).unlink(missing_ok=True)
+            print("Instagram token removed.")
+            return 0
+        client = instagram.Client(icfg)
+        if args.ig_cmd == "status":
+            acc = client.account()
+            used, total = client.quota()
+            print(f"@{acc.get('username')}: {acc.get('followers_count', '?')} followers, {acc.get('media_count', '?')} posts. "
+                  f"Published in the last 24 h: {used} of {total}. Publishing enabled: {icfg['enabled']}, "
+                  f"automatic: {icfg['auto_publish']}.")
+            return 0
+        if args.ig_cmd == "publish":
+            if not args.candidate:
+                print("usage: clips ig publish <candidate> [--dry-run]", file=sys.stderr)
+                return 2
+            conn = db.connect(cfg["paths"]["state_db"])
+            row = conn.execute("SELECT * FROM posts WHERE candidate_id=?", (args.candidate,)).fetchone()
+            cand = conn.execute("SELECT * FROM candidates WHERE id=?", (args.candidate,)).fetchone()
+            if row is None or cand is None:
+                print("no such post", file=sys.stderr)
+                return 1
+            if args.dry_run:
+                src = Path(cand["dir"]) / "portrait.mp4"
+                tmp = Path(icfg["tmp_dir"]) / f"ig-dryrun-{args.candidate}.mp4"
+                try:
+                    instagram.prepare(src, tmp, int(icfg["audio_kbps"]))
+                    size = tmp.stat().st_size
+                finally:
+                    tmp.unlink(missing_ok=True)
+                used, total = client.quota()
+                print(json.dumps({"caption": instagram.post_text(row, cand["login"], cfg["posts"]),
+                                  "cover_at_s": instagram.cover_offset_ms(Path(cand["dir"])) / 1000,
+                                  "upload_mb": round(size / 2**20, 1), "quota": f"{used} of {total}",
+                                  "would_publish": True}, indent=1, ensure_ascii=False))
+                return 0
+            print(instagram.publish_post(conn, cfg, args.candidate, "cli") or "published (permalink not available)")
+            return 0
+    except instagram.InstagramError as exc:
+        print(f"Instagram: {exc}", file=sys.stderr)
+        return 1
+    return 2
+
+
 def main(argv=None) -> int:
     p = argparse.ArgumentParser(prog="clips")
     p.add_argument("--config")
     p.add_argument("-v", "--verbose", action="store_true")
     sub = p.add_subparsers(dest="cmd", required=True)
-    for name in ("monitor", "chat", "worker", "web", "init-db", "report", "retention", "backup-state"):
+    for name in ("monitor", "chat", "worker", "web", "posts", "init-db", "report", "retention", "backup-state",
+                 "cleanup", "taste"):
         sp = sub.add_parser(name)
-        if name == "retention":
+        if name in ("retention", "cleanup"):
             sp.add_argument("--dry-run", action="store_true")
         if name == "report":
             sp.add_argument("--last-hours", type=float,
@@ -140,13 +202,30 @@ def main(argv=None) -> int:
     sp.add_argument("candidate")
     sp = sub.add_parser("rerender", help="render a candidate again with the current settings")
     sp.add_argument("candidate")
+    sp = sub.add_parser("remove-streamer", help="delete everything of a streamer taken off [[channels]] (clips, "
+                                                "recordings, chat); keeps database rows for history")
+    sp.add_argument("login")
+    sp.add_argument("--dry-run", action="store_true")
+    sp = sub.add_parser("topclips", help="make a few of the day's Twitch top clips into clips (topclips.py)")
+    sp.add_argument("--if-due", action="store_true", help="only once a day, after topclips.daily_at (the timer)")
+    sp.add_argument("--dry-run", action="store_true", help="show the picks; download and queue nothing")
+    sp = sub.add_parser("layout", help="each streamer's measured webcam; --measure asks for a new measurement")
+    sp.add_argument("--measure", metavar="LOGIN")
     sp = sub.add_parser("candidates")
     sp.add_argument("--status")
     sp.add_argument("--limit", type=int, default=30)
+    sp = sub.add_parser("post-draft", help="draft (or redraft) the post caption for one clip now and print it")
+    sp.add_argument("candidate")
+    sp.add_argument("--note", default="", help="one-off instruction for this draft")
     sp = sub.add_parser("frame")
     sp.add_argument("candidate")
     sp.add_argument("--at", type=float, default=30)
     sp.add_argument("--out", default="/tmp/frame.jpg")
+    sp = sub.add_parser("ig", help="Instagram publishing: login, status, publish, logout")
+    sp.add_argument("ig_cmd", choices=("login", "status", "publish", "logout"))
+    sp.add_argument("candidate", nargs="?")
+    sp.add_argument("--dry-run", action="store_true", help="publish: prepare and check everything, post nothing")
+    sp.add_argument("--username", default="", help="login: pick the Page linked to this Instagram account")
     args = p.parse_args(argv)
     _setup_logging(args.verbose)
     cfg = config_mod.load(args.config)
@@ -166,6 +245,27 @@ def main(argv=None) -> int:
     elif args.cmd == "web":
         from .web import serve
         serve(cfg)
+    elif args.cmd == "posts":
+        from .posts import PostService
+        PostService(cfg).run()
+    elif args.cmd == "post-draft":
+        from . import posts
+        svc = posts.PostService(cfg)
+        cand = svc.conn.execute("SELECT * FROM candidates WHERE id=?", (args.candidate,)).fetchone()
+        clip = posts.clip_material(svc.conn, cand) if cand else None
+        if clip is None:
+            print("no such clip, or not rendered with the current captions yet", file=sys.stderr)
+            return 1
+        existing = svc.conn.execute("SELECT * FROM posts WHERE candidate_id=?", (args.candidate,)).fetchone()
+        try:
+            svc.draft(cand, clip, existing, args.note)
+        finally:
+            svc.llm.stop()
+        row = svc.conn.execute("SELECT * FROM posts WHERE candidate_id=?", (args.candidate,)).fetchone()
+        print(json.dumps({k: row[k] for k in ("status", "options", "hashtags", "llm_score", "llm_reason", "score",
+                                              "gen_s", "error")}, indent=1, ensure_ascii=False))
+    elif args.cmd == "ig":
+        return _ig(cfg, args)
     elif args.cmd == "init-db":
         conn = db.connect(cfg["paths"]["state_db"])
         db.init(conn)
@@ -211,6 +311,64 @@ def main(argv=None) -> int:
     elif args.cmd == "retention":
         from .retention import enforce
         print(json.dumps(enforce(cfg, args.dry_run)))
+    elif args.cmd == "cleanup":
+        from . import cleanup
+        conn = db.connect(cfg["paths"]["state_db"])
+        db.init(conn)
+        print(json.dumps(cleanup.run(conn, cfg, dry_run=args.dry_run)))
+    elif args.cmd == "remove-streamer":
+        from .cleanup import remove_streamer
+        conn = db.connect(cfg["paths"]["state_db"])
+        db.init(conn)
+        try:
+            st = remove_streamer(conn, cfg, args.login, dry_run=args.dry_run)
+        except ValueError as exc:
+            print(exc)
+            return 1
+        print(("would remove: " if args.dry_run else "removed: ") + json.dumps(st))
+        if st["in_progress"]:
+            print(f"{st['in_progress']} clip(s) still rendering: run this again when they finish")
+    elif args.cmd == "topclips":
+        from . import topclips
+        from .chat import revision
+        from .twitch import Helix, TokenProvider
+        conn = db.connect(cfg["paths"]["state_db"])
+        db.init(conn)
+        if args.if_due and not topclips.due(conn, cfg):
+            return 0
+        helix = Helix(TokenProvider(cfg["twitch"]["client_id"], cfg["paths"]["token_file"], owner=False))
+        st = topclips.run(conn, cfg, helix, revision(), dry_run=args.dry_run)
+        print(f"{st['moments']} GTA VI moments in the window; ranks {cfg['topclips']['rank_from']} to "
+              f"{cfg['topclips']['rank_to']}: {st['pool']}, usable {st['eligible']} (skipped {st['skipped']})")
+        for p in st["picked"]:
+            print(f"  #{p['rank']:<4} {p['login']:15} {p['views']:>6} views {p['seconds']:>3}s  {p.get('id') or p.get('error') or '(dry run)'}"
+                  f"  {p['title']}")
+    elif args.cmd == "layout":
+        from . import layout
+        conn = db.connect(cfg["paths"]["state_db"])
+        db.init(conn)
+        if args.measure:
+            layout.request(conn, args.measure.lower(), "asked from the command line", min_gap_s=0)
+            print(f"asked clips-posts to measure {args.measure.lower()} (it does so while they are recording)")
+            return 0
+        for login, r in sorted(layout.latest(conn).items()):
+            box = layout.box_of(r)
+            at = datetime.fromtimestamp(r["measured_at"]).strftime("%m-%d %H:%M")
+            print(f"{login:16} {r['kind']:18} {layout.where(box) if box else '':14} {json.dumps(box) if box else '':32} "
+                  f"faces {r['face_share'] if r['face_share'] is not None else '-':>4}  {at}  {r['reason']}")
+    elif args.cmd == "taste":
+        from . import taste
+        conn = db.connect(cfg["paths"]["state_db"])
+        base = int(cfg["budget"]["per_channel_per_hour"])
+        for login, t in sorted(taste.table(conn, cfg).items(), key=lambda x: -x[1]["factor"]):
+            print(f"{login:16} good {t['approved']:3} bad {t['rejected']:3}  weight {t['weight']:.2f}  "
+                  f"factor {t['factor']:.2f}  clips/h {taste.channel_budget(base, t['factor'])}  rank bonus {t['bonus']:+.2f}")
+        s = taste.summary(conn)
+        for key in ("good", "bad"):
+            top = ", ".join(f"{taste.TAG_LABEL.get(k, k)} {n}" for k, n in s[key].most_common(8))
+            print(f"{key} ({s['n_' + key]}): {top or 'no tags yet'}")
+        ex = taste.examples(conn, int(cfg["taste"]["examples"]))
+        print("caption model sees:", ex["summary"] or "(no tags yet)")
     elif args.cmd == "backup-state":
         from .retention import backup_state
         print(backup_state(cfg))
@@ -228,13 +386,8 @@ def main(argv=None) -> int:
         if r is None or r["snippet_t0"] is None:
             print("no such candidate with an extracted snippet", file=sys.stderr)
             return 1
-        d = Path(r["dir"])
-        if (d / "portrait.mp4").exists():
-            import shutil
-            shutil.copy(d / "portrait.mp4", d / "portrait.prev.mp4")
-        db.update(conn, "candidates", "id", r["id"], status="queued", status_reason="rerender", queued_at=time.time(),
-                  attempts=0, error=None)
-        db.event(conn, "rerender", r["login"], {"id": r["id"], "previous_status": r["status"]})
+        from .layout import queue_rerender
+        queue_rerender(conn, r, "manual", keep_previous=True)
         print(f"queued {r['id']} (previous render kept as portrait.prev.mp4)")
     elif args.cmd == "candidates":
         conn = db.connect(cfg["paths"]["state_db"])

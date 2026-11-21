@@ -101,18 +101,38 @@ def clamp(start: float, end: float, span: tuple[float, float]) -> tuple[float, f
 
 
 def admit(eligible: list[str], recording: set[str], max_slots: int, coverage: dict[str, float],
-          order: dict[str, int]) -> tuple[set[str], list[str]]:
+          order: dict[str, int], rank: dict[str, int] | None = None,
+          factor: dict[str, float] | None = None) -> tuple[set[str], list[str]]:
     """Keep running recorders that are still eligible, fill free slots fairly.
 
-    Returns (desired set, waiting list). Fairness: least recorded time first, then
-    configuration order. No preemption of a running recording.
+    Returns (desired set, waiting list). Fairness: the owner's rank first (0 "record now",
+    1 favorite, 2 normal; control.py), then least recorded time divided by the taste factor
+    (taste.py), then configuration order. A waiting streamer the owner ranked 0 or 1 takes
+    the slot of a lower-ranked recording; otherwise a running recording is never stopped.
     """
-    keep = [l for l in eligible if l in recording][:max_slots]
-    waiting = [l for l in eligible if l not in keep]
-    waiting.sort(key=lambda l: (coverage.get(l, 0.0), order.get(l, 999)))
+    rank, factor = rank or {}, factor or {}
+
+    def need(l: str) -> float:
+        return coverage.get(l, 0.0) / max(factor.get(l, 1.0), 0.05)
+
+    def key(l: str):
+        return rank.get(l, 2), need(l), order.get(l, 999)
+
+    keep = [l for l in eligible if l in recording]
+    if len(keep) > max_slots:
+        keep = sorted(keep, key=key)[:max_slots]
+    waiting = sorted((l for l in eligible if l not in keep), key=key)
     free = max(0, max_slots - len(keep))
-    chosen = waiting[:free]
-    return set(keep) | set(chosen), waiting[free:]
+    chosen, waiting = waiting[:free], waiting[free:]
+    while waiting and keep:
+        best = waiting[0]
+        worst = max(keep, key=lambda l: (rank.get(l, 2), need(l)))
+        if rank.get(best, 2) > 1 or rank.get(best, 2) >= rank.get(worst, 2):
+            break
+        keep.remove(worst)
+        chosen.append(waiting.pop(0))
+        waiting = sorted([*waiting, worst], key=key)
+    return set(keep) | set(chosen), waiting
 
 
 def coverage_since(conn, since: float, now: float | None = None) -> dict[str, float]:

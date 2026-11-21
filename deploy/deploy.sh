@@ -10,7 +10,7 @@ cd "$(dirname "$0")/.."
 [ -f deploy/deploy.env ] && . deploy/deploy.env
 HOST=${DEPLOY_SSH_HOST:?set DEPLOY_SSH_HOST (see deploy/deploy.env.example)}
 CT=${DEPLOY_CTID:?set DEPLOY_CTID (see deploy/deploy.env.example)}
-FILES=$(find streamclips systemd deploy requirements.txt -type f ! -path '*__pycache__*' ! -name 'deploy.env' | sort)
+FILES=$(find streamclips systemd deploy assets requirements.txt -type f ! -path '*__pycache__*' ! -name 'deploy.env' | sort)
 REV=$(for f in $FILES; do printf '%s  %s\n' "$(sha256sum < "$f" | cut -c1-64)" "$f"; done | sha256sum | cut -c1-12)
 TMP=$(mktemp -d)
 mkdir -p "$TMP/$REV"

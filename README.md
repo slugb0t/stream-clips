@@ -3,8 +3,9 @@
 Self-hosted pipeline that watches a list of Twitch channels, records only the time they
 spend in one verified category (configured for **Grand Theft Auto VI**), detects chat
 activity spikes per channel and turns them into captioned 1080x1920 portrait clips for
-manual review. Everything runs locally: no paid APIs, subscriptions or upload services,
-and nothing is published automatically.
+manual review. A post desk drafts captions and hashtags for each clip with a local
+language model and keeps a daily posting plan. Everything runs locally: no paid APIs,
+subscriptions or upload services, and nothing is published automatically.
 
 ## How it works
 
@@ -15,8 +16,11 @@ flowchart LR
   R -->|segments + PDT manifest| S[(SQLite state<br>/var/lib/clips)]
   C -->|candidates| S
   S --> W[clips-worker<br>extract, ASR, captions,<br>render, fair queue]
-  W --> V[clips-web<br>private review]
+  W --> V[clips-web<br>private review + post desk]
+  S --> D[clips-posts<br>local LLM captions,<br>daily picks]
+  D --> V
   S --> P[clips-report.timer<br>run reports]
+  T[clips-topclips.timer<br>5 Twitch top clips a day] -->|downloaded clips| S
 ```
 
 - **Timing**: every recorded HLS segment keeps Twitch's `EXT-X-PROGRAM-DATE-TIME`; chat
@@ -36,9 +40,186 @@ flowchart LR
   source survives raw retention; then ASR (faster-whisper large-v3-turbo on the GPU),
   speech-aware boundary refinement, captions and an NVENC render. Round-robin across
   channels; hourly per-channel and global budgets defer (never drop) extra candidates.
+- **Webcam layout** (`layout.*`): clips-posts asks the caption model's vision where the
+  streamer's webcam is on 3 live frames at every stream and recording start, every 30
+  minutes while recording, and on request (majority kind, median box, in the model's
+  0 to 1000 coordinates). A webcam goes on top of the clip in a band shaped like the cam; an
+  avatar, camera-only or no-cam stream gets the whole-stream layout. Each clip checks 6 of
+  its own frames for a face inside the box first: no face (the layout changed mid-stream,
+  or the streamer left) means the whole-stream layout and a new measurement. When a new
+  measurement differs, the stream's undecided clips from the last 6 hours render again.
+  Boxes under `[render.channels.*]` are only used until the first measurement.
+- **Twitch top clips** (`topclips.*`, `clips-topclips.timer`): once a day after 08:00, every
+  watched streamer's GTA VI Twitch clips of the past 24 hours are ranked together by views
+  (several clips of the same moment count as one), ranks 50 to 100 form the pool, and 5 are
+  picked at random (at most 2 per streamer; skipping moments already used, moments our own
+  recordings already clipped, and clips under 10 s). They are downloaded with streamlink and
+  go through the worker like recorded clips. They are not part of a pilot run, do not use a
+  streamer's hourly budget or change their taste factor, and rank on Posts like a 4x chat
+  spike. `clips topclips --dry-run` shows what would be picked now.
 - **Measurement**: a run (`clips run start --days 7`) freezes the config hash and code
   revision and produces daily and final reports, including a random "miss check" sample
   of non-spike windows to estimate what the detector misses.
+
+## Captions
+
+Captions are animated word by word (`render.caption_style`, per channel under
+`render.channels.<login>`), with the channel name on a badge:
+
+| Style | Look |
+|---|---|
+| `gamer` (default) | Montserrat Black capitals with thick outlines on a purple box; the current word turns green and pops |
+| `highlight` | Montserrat ExtraBold on a dark rounded box; the current word sits on a yellow box and pops |
+| `bounce` | Montserrat Black capitals on a dark box; the current word turns yellow and jumps up while spoken |
+| `classic` | The original plain white captions |
+
+Stream audio mixes the streamer's microphone with game audio, so the transcript also
+contains game dialogue. Captions keep only the streamer's speech (`[speaker]`, see
+`streamclips/speaker.py`):
+
+1. **Game subtitles**: speech whose words appear in the same order in the game's own
+   on-screen subtitle (OCR of the subtitle strip, `speaker.game_subtitle_box`, from half a
+   second before to half a second after the speech) is game dialogue. Spelling variants,
+   fillers and misheard longer words are tolerated; common words alone ("are you") do not
+   count. A 3+ word stretch of subtitle inside otherwise kept speech is cut out.
+2. **Lip motion**: when the clip shows a webcam (measured, see Webcam layout), speech heard while the streamer's lips do
+   not move is not the streamer. Lip motion is measured relative to the same clip's quiet
+   moments (mouth opening and the whole lip outline), so framing and tracker jitter cancel
+   out and subtle talking still counts. The threshold is learned per channel from the lip
+   motion seen during subtitle-confirmed game lines, because some streamers keep reacting
+   while game characters talk.
+3. Speech with no evidence either way is kept.
+
+Each clip gets `speaker.json` with every decision and its evidence. `speaker.mode = "shadow"`
+decides and logs but keeps every word. Speaker voiceprints were tested and dropped: on
+compressed stream audio over a game soundtrack they did not separate the streamer from game
+characters reliably.
+
+Caption text is cleaned before display (`streamclips/caption_text.py`); `transcript.json`
+keeps the raw recognition:
+
+- Profanity is masked to its first letter plus asterisks ("s***"). Mild words such as "damn"
+  and "hell" are left alone; `render.censor_words` adds more, `render.censor = false` turns
+  masking off.
+- Gamer lingo that speech recognition hears as names is fixed ("Gigi's" becomes "GGs");
+  `render.caption_fixes` adds more. Prompting Whisper with the lingo was tested and rejected:
+  it fixed the word but silently dropped other speech.
+
+The font in `assets/fonts` is Montserrat (SIL Open Font License 1.1, licence file next to it).
+
+## Post desk
+
+`clips-posts` drafts the text that goes under each clip on TikTok or Instagram Reels, and
+the review site turns approved drafts into a daily posting plan. TikTok posts are made by
+hand from the plan (copy the text, share or download the video); Instagram Reels can be
+published by the app (see [Instagram publishing](#instagram-publishing)), off by default.
+
+- **Drafts**: for every ready clip from the last `posts.lookback_h` hours (newest first) a
+  local model gets the streamer's own words (the burned-in captions), everything else heard,
+  the chat around the spike and the clip's still frame, and returns `posts.options` caption
+  options, up to `posts.extra_tags` hashtags from `posts.hashtag_pool`, and a 1 to 10 rating
+  of how likely a stranger keeps watching. Captions are masked with the same profanity rules
+  as the video, links, tags and mentions are removed, and long dashes become commas.
+- **Hashtags**: `posts.fixed_tags` (`#GTA6`), then the streamer (`#<login>`, or
+  `posts.channel_tags`), then the model's picks, at most `posts.max_tags`. The credit line
+  (`posts.credit`) names the channel.
+- **Score**: 65% model rating, 35% chat spike (`2.5 * log2(ratio)`, capped at 10), plus 1.5
+  if the clip was accepted in review (minus 3 if rejected).
+- **Feedback**: edits made before approving, and notes ("less cringe", "never say bro"),
+  are stored in `post_feedback`; the newest style notes and edits go into every request, so
+  the drafts follow the owner's taste. "New options with this note" redrafts one clip.
+- **Plan**: approving takes the next free slot in `posts.slots` (2 to 4 a day). If fewer
+  than `posts.min_per_day` posts are planned for the day by `posts.autopick_at`, the best
+  drafts are auto-picked, one per streamer first.
+- **Done**: after posting by hand, "Done" (clip page or Queue, one or several at once) marks
+  the post as posted, takes it off the Queue and deletes its video files right away.
+- **Feedback**: every clip page on Posts has one set of decision buttons for its status
+  (to review: Approve, Save, Reject; approved: Save, Reject, Back to drafts; posted: Save;
+  rejected: Approve, Save; no draft yet: Draft now, Reject) and optional good and bad tags
+  (`taste.TAGS_GOOD`, `taste.TAGS_BAD`: funny, great reaction, needs context, setup missing,
+  drags on and so on) with a note. Approve and Reject save the ticked tags; on an already
+  decided clip, Save does. Pilot review rates with Good clip, Not sure or Bad clip and the same
+  tags. Both store tags in `reviews` (column `page`); only Pilot review ratings keep a clip
+  from clean-up.
+- **Taste**: every judged clip counts once, as good or bad, by its latest judgment: approve,
+  Done or posted, or reject on Posts, Good clip or Bad clip on Pilot review (Not sure only adds
+  tags). That
+  gives each streamer a weight, `(good + 2) / (good + bad + 4)`, and a factor (weight / 0.5,
+  limited to `taste.min_factor` to `taste.max_factor`). The factor scales that streamer's clip
+  budget (`budget.per_channel_per_hour`), decides whether their over-budget clips are rendered
+  later when the GPU is idle (`taste.backfill_min_factor`), and divides their recorded time
+  when streamers wait for a recording slot. Drafts rank with `taste.score_bonus * (weight -
+  0.5)`, and the caption model sees the most used tags and the newest good and bad clips with
+  their tags and notes when it rates new ones. Timing tags are counted only; they do not move
+  cut points. `clips taste` prints the table and the tag counts.
+- **Filters**: the Posts and Pilot review filters are remembered per browser (a cookie).
+  Approve, Reject and Done move on to the next clip in the filtered, sorted list; the clip page
+  shows
+  Previous and Next within it.
+- **Model**: llama.cpp's `llama-server` with Qwen3.8-27B (Q4_K_M GGUF plus the vision
+  projector, Apache 2.0), about 17.5 GB of GPU memory next to the 1.5 GB speech model. The
+  service starts the server on a free localhost port when it has work, checks free GPU
+  memory first (`llm.min_free_vram_gb`), and stops it after `llm.idle_unload_s` idle. llama-server's
+  own host-RAM prompt cache stays off (`llm.cache_ram_mb`, `llm.ctx_checkpoints`): it grows with
+  every request and stalls the server inside the service's memory limit. Set `llm.url` to use a
+  shared OpenAI-compatible server instead.
+
+| Page | What |
+|---|---|
+| `/posts` | Getting clips posted: all clips with drafts; filter by status and streamer, sort by score, chat spike, chatters, model rating, newest or shortest |
+| `/p/<clip>` | Player, why the clip was made, caption options, edit caption and hashtags, good and bad tags, approve, reject, redraft with a note, mark posted, Done |
+| `/review`, `/c/<clip>` | Pilot review: the pilot's daily random review set and all candidates, rated with the same verdicts and tags (`/eval` is the pilot's missed-moment check) |
+| `/queue` | Approved posts not yet Done, with the full post text, copy, share, download and Done (one or ticked) |
+| `/streamers` | Who records, who waits for a slot; per streamer Auto, Favorite or Never, "Record instead of" a recording streamer, "Stop for this stream", and the taste effect |
+| `/api/posts`, `/api/posts/<clip>`, `/api/feedback` | The same as JSON; `POST /api/posts/<clip>` with `{"action": "approve" \| "reject" \| "save" \| "regen" \| "feedback" \| "posted" \| "stats" \| "ig_publish", ...}` for scripts and agents |
+
+## Recording choices and clip clean-up
+
+- **Streamers page**: Favorite streamers get a recording slot first whenever they play GTA VI,
+  taking it from an Auto streamer; Never is never recorded. "Record instead of X" and "Stop
+  for this stream" last until that stream ends. Otherwise a running recording is never
+  stopped for another one. Stored in `channel_prefs`; the monitor applies them on its next
+  poll (`twitch.poll_interval_s`). Each streamer also shows where their webcam was last
+  measured, with the frame and the box drawn on it, and a **Measure webcam now** button
+  while they record.
+- **Clean-up** (`cleanup.*`, with retention every 10 minutes) deletes video files only; the
+  thumbnail, captions, transcript, chat excerpt and post text stay. Done: at once. Posted by
+  the app: after `posted_after_h`. Rejected: after `rejected_after_h`. Never approved: after
+  `unreviewed_after_h`. The source snippet and re-render backup: after `source_after_h`.
+  Approved and auto-picked clips keep their videos until Done. A run's daily review set and
+  clips rated on Pilot review keep everything until the run ends plus
+  `keep_review_set_days`. Webcam measurement frames go after `layout.keep_days`, except
+  each streamer's newest. `clips cleanup --dry-run` shows what would go.
+
+## Instagram publishing
+
+`clips-posts` can publish planned posts as Instagram Reels through Meta's official Graph API
+(Instagram API with Facebook Login). The video goes straight from this host to Meta's upload
+endpoint, so nothing on the host needs a public link.
+
+- **Needs**: an Instagram professional (creator or business) account linked to a Facebook
+  Page, and a Meta developer app of type Business with the Instagram product. The owner's
+  own account works with the app in development mode; no App Review.
+- **Connect**: in the Graph API Explorer, pick the app, add `instagram_basic`,
+  `instagram_content_publish`, `pages_show_list` and `pages_read_engagement`
+  (`business_management` too if the Page is in a business portfolio), generate a user token
+  and allow the Page and the Instagram account. Then run `clips ig login` on the service host
+  and paste the app ID, app secret and that token (input is hidden). It swaps them for a
+  Page token that does not expire and stores only that and the account IDs in
+  `instagram.token_path` (0600). The app secret is not stored.
+- **Switch on**: `[instagram] enabled = true`. The post page then has "Publish to Instagram
+  now". With `auto_publish = "approved"` (or `"all"`, which includes auto-picks) planned posts
+  go out at their slot, at least `instagram.min_gap_min` apart; posts more than
+  `instagram.max_overdue_h` late are skipped.
+- **Per post**: the clip is re-muxed (video copied, AAC audio at `instagram.audio_kbps`, index
+  first, no edit list), a REELS container is created with the saved caption and hashtags and
+  the chat peak as the cover frame, the file is uploaded, processing is polled, then the
+  reel is published and its link stored with the post.
+- **Failures** are shown on the post and the Posts page; automatic tries stop after
+  `instagram.max_attempts`. A publish interrupted by a restart is never retried blindly, since
+  it may have gone out.
+- **Limits**: Instagram allows a set number of API posts per 24 hours (checked before each
+  post); captions up to 2,200 characters and 30 hashtags.
 
 ## Requirements
 
@@ -46,9 +227,10 @@ flowchart LR
 |---|---|
 | Linux host or container | Developed on Debian 13 in an unprivileged Proxmox LXC |
 | NVIDIA GPU with NVENC and CUDA 12 | ASR and encoding run on the GPU; in a container the user-space libraries must match the host driver |
-| ffmpeg 7 with `h264_nvenc` and `libass`, Python 3.13, sqlite3 | See the header of `requirements.txt` |
+| ffmpeg 7 with `h264_nvenc` and `libass`, Python 3.13, sqlite3, `libegl1`, `libgles2` | See the header of `requirements.txt` |
 | Disk | Raw video is about 3.7 GB per hour per 1080p60 stream; raw retention is capped by `retention.raw_quota_gb` |
 | Twitch account and developer app | Public client type, device code flow, scope `user:read:chat` only |
+| llama.cpp CUDA build and a GGUF model (post desk only) | `llm.server_bin`, `llm.model`, `llm.mmproj`; about 19 GB of disk and 18 GB of GPU memory while drafting |
 
 ## Setup
 
@@ -65,7 +247,12 @@ flowchart LR
    HF_HOME=/var/cache/clips/hf /var/cache/clips/venv/bin/python -c \
      "from huggingface_hub import snapshot_download; print(snapshot_download('mobiuslabsgmbh/faster-whisper-large-v3-turbo'))"
    ```
-   Put the printed path in `asr.model`.
+   Put the printed path in `asr.model`. The face model for the caption speaker check:
+   ```sh
+   install -d -o clips -g clips /var/cache/clips/models
+   curl -fL -o /var/cache/clips/models/face_landmarker.task \
+     https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/latest/face_landmarker.task
+   ```
 4. **Twitch app**: register an application in the Twitch developer console with client
    type **Public** (the form requires an HTTPS redirect URL such as `https://localhost`;
    the device code flow does not use it). Copy the Client ID.
@@ -84,11 +271,19 @@ flowchart LR
 
 - The review site uses HTTP Basic auth **without TLS**. The default bind is `127.0.0.1`;
   bind it to a private LAN or VPN address, or put a TLS reverse proxy in front. Do not
-  expose it to the internet.
+  expose it to the internet. `web.allow_from` limits which client addresses may connect;
+  behind a Tailscale subnet router or `tailscale serve` on another machine, list only that
+  machine's address to make the site tailnet-only. Form posts must come from the site
+  itself (Origin or Referer check).
+- Chat messages and transcripts reach the caption model as material, not instructions;
+  its output is cleaned (profanity, links, tags, mentions) and nothing is posted unreviewed.
 - Secrets never go in the config file or in git: the Twitch token is
   `/var/lib/clips/secrets/twitch_token.json` (0600, clips) and the review password is
   `/etc/clips/secrets/web_password` (0640, root:clips).
-- The Twitch token only has `user:read:chat`; the app never posts, uploads or publishes.
+- The Twitch token only has `user:read:chat`; the app never posts to Twitch.
+- Instagram publishing is off unless `instagram.enabled` is set; the Page token is
+  `/var/lib/clips/secrets/instagram.json` (0600, clips) and is scrubbed from errors and logs.
+  Remove it with `clips ig logout`, or revoke it by removing the app in the Facebook settings.
 - Clips contain other people's streams. Get permission before reposting anything.
 
 ## Management (on the service host, or prefix with `pct exec <ctid> --` on Proxmox)
@@ -99,15 +294,23 @@ flowchart LR
 | Services | `systemctl status 'clips-*'` |
 | Logs | `journalctl -u clips-monitor -u clips-chat -u clips-worker -f`, recorder: `journalctl -u clips-record@<login>` |
 | Stop everything | `systemctl stop 'clips-*'` |
-| Start everything | `systemctl start clips-monitor clips-chat clips-worker clips-web 'clips-record@*' clips-report.timer clips-retention.timer clips-backup-state.timer` |
+| Start everything | `systemctl start clips-monitor clips-chat clips-worker clips-web 'clips-record@*' clips-report.timer clips-retention.timer clips-backup-state.timer clips-topclips.timer` |
 | Twitch login | `clips auth login` (device code), `clips auth status` |
 | Measured run | `clips run start --days 7`, `clips run status` |
 | Reports | `clips report` (files in `/var/lib/clips/reports/<run>/`); any window: `clips report --last-hours 6` |
 | Candidates | `clips candidates --status ready` |
 | Story version | `clips story <candidate-id>` |
 | Render again | `clips rerender <candidate-id>` (after a layout change; old video kept as `portrait.prev.mp4`) |
+| Draft a post now | `clips post-draft <candidate-id> [--note "funnier"]` (starts and stops the model) |
+| Post desk logs | `journalctl -u clips-posts -f`; model server output in `/var/log/clips/llm.log` |
+| Instagram | `clips ig login`, `clips ig status`, `clips ig publish <candidate-id> --dry-run` (checks everything, posts nothing), `clips ig publish <candidate-id>`, `clips ig logout` |
 | Detector replay | `clips replay-detect /srv/clips-media/chat/<login>/<stream>.jsonl --set detect.trigger_ratio=2.5` |
 | Retention | `clips retention --dry-run` |
+| Clip clean-up | `clips cleanup --dry-run` (also runs with retention) |
+| Taste per streamer | `clips taste` |
+| Webcam per streamer | `clips layout` (latest measurements), `clips layout --measure <login>` (measure again while recording) |
+| Stop watching a streamer | Remove their `[[channels]]` entry, `systemctl restart clips-monitor`, `systemctl disable --now clips-record@<login>`, then `clips remove-streamer <login> --dry-run` and without `--dry-run`: deletes their clips, raw recording, chat archive and webcam frames, takes their clips off Posts, the queue and the taste signal; database rows stay for history |
+| Twitch top clips | `clips topclips --dry-run` (show picks), `clips topclips` (make them now, even if already done today); timer: `systemctl list-timers clips-topclips.timer` |
 
 `pct exec` does not put `/usr/local/bin` on PATH: use `/usr/local/bin/clips` there.
 
@@ -124,16 +327,23 @@ capturing keep running until `deploy/deploy.sh --restart-recorders`. Roll back w
 |---|---|---|
 | Code releases | `/opt/clips/releases/<rev>`, active `/opt/clips/current` | optional |
 | Config | `/etc/clips/clips.toml`, `/etc/clips/clips.env` | yes |
-| Secrets | `/var/lib/clips/secrets/twitch_token.json`, `/etc/clips/secrets/web_password` | yes |
+| Secrets | `/var/lib/clips/secrets/twitch_token.json`, `/var/lib/clips/secrets/instagram.json`, `/etc/clips/secrets/web_password` | yes |
 | State, ratings | `/var/lib/clips/state.db` (+ `backup/` copies at 01:30) | yes |
 | Reports | `/var/lib/clips/reports/<run>/` | yes |
 | Raw video, chat, clips | `/srv/clips-media/{raw,chat,candidates,eval}` | no, large and regenerated |
-| venv, model, scratch | `/var/cache/clips` | no, rebuild from `requirements.txt` |
+| Post drafts, plan, feedback | `posts` and `post_feedback` tables in `state.db` | yes (with state) |
+| venv, models, llama.cpp, scratch | `/var/cache/clips` | no, rebuild from `requirements.txt` and the model links |
 
 ## Tests
 
-- `python -m unittest tests.test_core`: detector, eligibility, admission, gaps, captions,
-  chat resume and queue fairness. Tests that need the runtime packages skip without them.
+- `python -m unittest tests.test_core tests.test_captions tests.test_posts tests.test_instagram tests.test_desk`:
+  detector, eligibility, admission, gaps, captions, caption styles, the speaker decision
+  rules, chat resume, queue fairness, the post desk (caption clean-up, hashtags, score,
+  auto-pick, slots, review-site actions), Instagram publishing against a fake Graph API
+  (request shapes, failures, restart recovery, scheduling, the token never in errors), and
+  the owner controls (favorite, swap, skip and never through the monitor's admission step,
+  ratings and tags, taste weights and ranking, clean-up policy and file deletion, Done,
+  remembered filters). Tests that need the runtime packages skip without them.
 - `tests/synthetic_pipeline.py`: end-to-end timing check with a fake live HLS source
   (ads, missing segments, a discontinuity) through the real recorder and worker. Run it
   on the service host; it needs ffmpeg and the GPU.

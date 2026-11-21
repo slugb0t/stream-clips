@@ -25,6 +25,7 @@ DEFAULTS: dict[str, Any] = {
         "token_file": "/var/lib/clips/secrets/twitch_token.json",
         "web_password_file": "/etc/clips/secrets/web_password",
         "state_backup_dir": "/var/lib/clips/backup",
+        "log_dir": "/var/log/clips",
     },
     "twitch": {
         "client_id": "",
@@ -121,8 +122,34 @@ DEFAULTS: dict[str, Any] = {
         "caption_max_chars": 24,
         "caption_max_dur_s": 2.2,
         "caption_uppercase": False,
+        # Animated captions: gamer | highlight | bounce (streamclips/caption_style.py), or classic.
+        "caption_style": "gamer",
+        # Caption text (streamclips/caption_text.py): profanity shown as first letter + asterisks,
+        # extra words to mask, and extra whole-word fixes for misheard lingo ({"heard": "meant"}).
+        "censor": True,
+        "censor_words": [],
+        "caption_fixes": {},
         "credit": True,
         "channels": {},
+    },
+    # Captions show only the streamer's speech: game dialogue is recognised by the game's own
+    # on-screen subtitles and, on channels with a facecam box, by the streamer's lips not moving.
+    "speaker": {
+        "mode": "on",  # on | shadow (decide and log, keep every word) | off
+        "game_subtitle_box": [0.15, 0.80, 0.70, 0.18],  # x, y, w, h fractions of the source frame
+        "subtitle_match": 0.5,  # share of a run's words found, in order, in the game subtitle
+        # Lip motion is relative to the clip's quiet moments (1.0 = as still as when nobody talks).
+        # Threshold per channel: the lip_quantile of lip motion seen during the game's own
+        # subtitled lines on that channel (last lip_history runs), clamped to min..max; min is
+        # used until lip_min_samples such lines were seen. Streamers often talk over game lines,
+        # so the median works better than a high quantile.
+        "lip_motion_min": 1.5,
+        "lip_motion_max": 2.2,
+        "lip_quantile": 0.5,
+        "lip_min_samples": 15,
+        "lip_history": 300,
+        "face_min": 0.5,
+        "face_model": "/var/cache/clips/models/face_landmarker.task",
     },
     "budget": {
         "heavy_concurrency": 1,
@@ -134,6 +161,56 @@ DEFAULTS: dict[str, Any] = {
         "raw_quota_gb": 450,
         "raw_max_age_h": 48,
         "derived_quota_gb": 220,
+    },
+    # Clip video clean-up (runs with retention). Thumbnails, captions, transcripts and post text
+    # are always kept; only the large video files go.
+    "cleanup": {
+        "enabled": True,
+        "posted_after_h": 24,  # posted by the app (Instagram); "Done" on the post desk deletes at once
+        "rejected_after_h": 24,  # time to change your mind
+        "unreviewed_after_h": 72,  # never approved: drafts, clips without a draft, deferred, failed
+        "source_after_h": 24,  # snippet.mp4 and portrait.prev.mp4, only needed to render again
+        "keep_review_set_days": 7,  # the run's daily review set and reviewed clips stay this long after the run
+    },
+    # The owner's taste: approvals and rejections per streamer (post desk and review site) scale
+    # that streamer's clip budget, recording-slot share and draft ranking. See taste.py.
+    "taste": {
+        "enabled": True,
+        "prior": 2,  # neutral decisions assumed per side, so a few decisions move it gently
+        "min_factor": 0.25,
+        "max_factor": 1.5,
+        "score_bonus": 4.0,  # ranking: + score_bonus * (approval weight - 0.5)
+        "backfill_min_factor": 1.0,  # clips over the hourly budget are rendered later only at or above this
+        "slots": True,  # weight recording slots by taste when streamers wait for one
+        "examples": 6,  # recent approved and rejected clips shown to the caption model
+    },
+    "topclips": {  # Twitch's own popular clips of the watched streamers, a few a day (topclips.py)
+        "enabled": True,
+        "daily_at": "08:00",  # local time (run.timezone); clips-topclips.timer checks every hour
+        "window_h": 24,  # clips made in the past this many hours
+        "rank_from": 50,  # moments ranked by views across all streamers: the pool is ranks rank_from to rank_to
+        "rank_to": 100,
+        "picks": 5,  # made into clips per day, at random from the pool
+        "max_per_streamer": 2,
+        "min_len_s": 10,
+        "max_len_s": 60,
+        "fetch_max": 500,  # clips fetched per streamer
+        "score_ratio": 4.0,  # no chat for these: they rank on Posts like a 4x chat spike
+    },
+    "layout": {  # where each streamer's webcam is (layout.py), measured by the caption model's vision
+        "enabled": True,
+        "recheck_min": 30,  # measure again this often while recording (also at every stream or recording start)
+        "retry_min": 5,  # after a measurement that gave no answer
+        "frames": 3,  # frames per measurement, a few seconds apart; the majority wins
+        "check_frames": 6,  # per clip: frames checked for a face inside the measured webcam
+        "min_face_share": 0.34,  # share of those frames with a face for the webcam to count as still there
+        "avatar_layout": "fullwidth_blur",  # an avatar instead of a camera: whole stream (or gameplay_facecam)
+        "fit_cam_height": True,  # the webcam band takes the webcam's shape, within these heights (of 1920)
+        "cam_height_min": 560,
+        "cam_height_max": 860,
+        "reconcile_h": 6,  # a changed layout renders this recent undecided clips again
+        "reconcile_max": 20,  # at most this many per measurement
+        "keep_days": 7,  # measured frames kept for the Streamers page
     },
     "review": {
         "daily_target": 8,
@@ -151,11 +228,91 @@ DEFAULTS: dict[str, Any] = {
         "bind": "127.0.0.1",
         "port": 8090,
         "user": "clips",
+        # Client addresses allowed to reach the site; empty = any. Behind a Tailscale subnet
+        # router or `tailscale serve` on the host, every tailnet request arrives from the host's
+        # LAN address, so listing only that address (plus 127.0.0.1) keeps the site tailnet-only.
+        "allow_from": [],
+    },
+    # Local language model (llama.cpp's llama-server) that drafts post captions. With `url`
+    # empty the posts service starts its own server on a free localhost port when there is
+    # work and stops it after `idle_unload_s`, so the GPU memory is only held while drafting.
+    # Point `url` at a shared OpenAI-compatible server instead to skip the local one.
+    "llm": {
+        "url": "",
+        "server_bin": "/var/cache/clips/llm/current/llama-server",
+        "model": "/var/cache/clips/llm/models/Qwen3.8-27B-UD-Q4_K_M.gguf",
+        "model_name": "Qwen3.8-27B-UD-Q4_K_M",
+        "mmproj": "/var/cache/clips/llm/models/Qwen3.8-27B-mmproj-F16.gguf",  # vision part; "" = text only
+        "ctx": 8192,
+        "gpu_layers": 999,
+        "threads": 2,
+        "min_free_vram_gb": 19.5,
+        "idle_unload_s": 600,
+        "start_timeout_s": 300,
+        "request_timeout_s": 180,
+        "temperature": 0.9,
+        "max_tokens": 700,
+        # llama-server keeps a host-RAM prompt cache (default 8 GB) and context checkpoints
+        # (default 32 per slot) that grow with every request. Inside the service's memory limit
+        # that ends in requests stalling for minutes after a few drafts. Every request here is
+        # a different clip, so there is nothing worth caching: 0 turns both off.
+        "cache_ram_mb": 0,
+        "ctx_checkpoints": 0,
+        "extra_args": [],
+    },
+    # Post desk: captions, hashtags, picks and the posting plan. TikTok posts are made by hand
+    # from the review site; Instagram can be published by the app (see "instagram").
+    "posts": {
+        "enabled": True,
+        "options": 3,  # caption options drafted per clip
+        "use_thumbnail": True,  # show the model the clip's still frame (needs llm.mmproj)
+        "max_caption_chars": 90,
+        "fixed_tags": ["#GTA6"],  # always first; then the channel tag, then up to extra_tags from the pool
+        "channel_tags": {},  # login -> tag; default is #<login> without trailing underscores
+        "extra_tags": 2,
+        "max_tags": 4,
+        "hashtag_pool": ["#gtavi", "#gta6clips", "#twitchclips", "#gamingclips", "#gaming", "#funnymoments",
+                         "#streamer", "#gtaroleplay", "#fails", "#clips"],
+        "credit": "\U0001F3AE twitch.tv/{login}",
+        "lookback_h": 48,  # draft captions for ready clips this recent
+        "min_per_day": 2,  # auto-pick tops the day up to this when nothing was approved
+        "max_per_day": 4,
+        "autopick": True,
+        "autopick_at": "18:00",  # local time (run.timezone)
+        "autopick_hours": 36,  # pick from drafts this recent
+        "slots": ["12:00", "16:00", "19:00", "21:30"],  # suggested posting times, local
+        "feedback_notes": 12,  # newest style notes passed to the model
+        "edit_examples": 6,  # newest caption edits passed to the model as examples
+    },
+    # Instagram Reels publishing through Meta's official API (Instagram API with Facebook Login).
+    # The video is uploaded straight from this host, so it never needs a public link; that
+    # path needs the Instagram professional account linked to a Facebook Page. Connect with
+    # `clips ig login` (stores the Page token in token_path, 0600).
+    "instagram": {
+        "enabled": False,
+        # "off": only the "Publish to Instagram now" button; "approved": approved posts go out
+        # at their slot; "all": approved and auto-picked posts go out at their slot.
+        "auto_publish": "off",
+        "min_gap_min": 120,  # automatic posts at least this far apart (a backlog drains slowly)
+        "max_overdue_h": 72,  # automatic publishing skips planned posts older than this
+        "max_attempts": 3,  # automatic tries per post before it waits for the owner
+        "share_to_feed": True,  # show the reel in the profile grid too, not only the Reels tab
+        "audio_kbps": 128,  # Reels spec; the video stream is copied as is
+        "api_version": "v27.0",
+        "graph": "https://graph.facebook.com",
+        "rupload": "https://rupload.facebook.com/ig-api-upload",
+        "poll_s": 15,
+        "process_timeout_s": 900,  # Instagram's processing of the uploaded video
+        "request_timeout_s": 60,
+        "upload_timeout_s": 900,
+        "token_path": "/var/lib/clips/secrets/instagram.json",
+        "tmp_dir": "/var/cache/clips/tmp",
     },
     "channels": [],
 }
 
-BEHAVIOUR_SECTIONS = ("twitch", "capture", "chat", "detect", "clip", "asr", "render", "budget")
+BEHAVIOUR_SECTIONS = ("twitch", "capture", "chat", "detect", "clip", "asr", "render", "speaker", "budget", "taste",
+                      "layout", "topclips")
 BEHAVIOUR_EXCLUDE = {("twitch", "client_id")}
 
 

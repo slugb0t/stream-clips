@@ -76,6 +76,13 @@ def enforce(cfg: Config, dry_run: bool = False) -> dict:
         total -= freed
         stats["bytes"] += freed
         stats["aged" if aged else "quota"] += 1
+    if cfg["cleanup"].get("enabled", True):
+        from . import cleanup
+
+        try:
+            stats["cleanup"] = cleanup.run(conn, cfg, dry_run=dry_run, now=now)
+        except Exception as exc:  # noqa: BLE001  (never block raw retention)
+            stats["cleanup"] = {"error": f"{type(exc).__name__}: {exc}"[:300]}
     root = Path(cfg["paths"]["media_root"])
     derived = sum(_dir_size(root / d) for d in ("candidates", "eval"))
     stats["derived_gb"] = round(derived / 1e9, 2)
