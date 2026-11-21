@@ -1,6 +1,6 @@
 """The app's JSON API (api.py): the Posts list and clip page with their place in the filtered list,
 actions that say which clip comes next, the queue with bulk Done, streamer controls, pilot and
-miss-check ratings, and the /classic link rewriting for the old pages."""
+miss-check ratings, serving the built app, and the /classic link rewriting for the old pages."""
 
 import tempfile
 import time
@@ -137,6 +137,48 @@ class ApiTest(unittest.TestCase):
                      "href='/classic/reports'", "href='/classic/queue'", '<a href="/">New app</a>'):
             self.assertIn(want, out)
         self.assertNotIn("/classic/classic", out)
+
+    def test_app_files_and_routes(self):
+        import io
+
+        ui = Path(self.tmp.name) / "webui"
+        (ui / "_nuxt").mkdir(parents=True)
+        (ui / "index.html").write_text("<html>app</html>")
+        (ui / "_nuxt" / "a.js").write_text("js")
+        (ui / "favicon.svg").write_text("<svg/>")
+        (Path(self.tmp.name) / "webui2").mkdir()
+        (Path(self.tmp.name) / "webui2" / "x.txt").write_text("outside")
+        self.app.webui = ui.resolve()
+
+        class Stub(self.web.Handler):
+            def __init__(s, path):
+                s.path, s.headers, s.wfile, s.code, s.sent = path, {}, io.BytesIO(), None, {}
+
+            def send_response(s, code, message=None):
+                s.code = code
+
+            def send_header(s, k, v):
+                s.sent[k] = v
+
+            def end_headers(s):
+                pass
+
+        Stub.app = self.app
+
+        def get(path):
+            h = Stub(path)
+            h._app_file(path)
+            return h.code, h.sent.get("Cache-Control"), h.wfile.getvalue()
+
+        self.assertEqual(get("/posts"), (200, "no-store", b"<html>app</html>"))  # app routes get the app
+        self.assertEqual(get("/p/kai-1-2"), (200, "no-store", b"<html>app</html>"))
+        self.assertEqual(get("/"), (200, "no-store", b"<html>app</html>"))
+        self.assertEqual(get("/_nuxt/a.js"), (200, "public, max-age=31536000, immutable", b"js"))
+        self.assertEqual(get("/favicon.svg"), (200, "no-cache", b"<svg/>"))
+        self.assertEqual(get("/_nuxt/gone.js")[0], 404)  # an old build's file: no HTML in its place
+        self.assertEqual(get("/logo.png")[0], 404)
+        self.assertEqual(get("/../webui2/x.txt")[2], b"<html>app</html>")  # never a file outside webui
+        self.assertEqual(get("/%2e%2e/webui2/x.txt")[2], b"<html>app</html>")
 
 
 if __name__ == "__main__":
