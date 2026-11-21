@@ -60,6 +60,41 @@
 
 html {
   -webkit-tap-highlight-color: transparent;
+  /* A page never scrolls sideways on a phone, even if something is too wide. */
+  overflow-x: clip;
+}
+
+/* Bottom action bars (ActionBar.vue): buttons grow from their own width and may shrink, with the
+   label cut short as a last resort. On narrow phones, or with four buttons, they drop the icon
+   and use smaller text so every label fits. */
+.action-bar > * {
+  flex: 1 1 auto;
+  min-width: 0;
+  justify-content: center;
+}
+@media (max-width: 374px) {
+  .action-bar {
+    gap: 0.375rem;
+  }
+  .action-bar > * {
+    padding-inline: 0.5rem;
+    font-size: 0.875rem;
+  }
+  .action-bar .iconify:not(.animate-spin) {
+    display: none;
+  }
+}
+@media (max-width: 479px) {
+  .action-bar:has(> :nth-child(4)) {
+    gap: 0.375rem;
+  }
+  .action-bar:has(> :nth-child(4)) > * {
+    padding-inline: 0.5rem;
+    font-size: 0.875rem;
+  }
+  .action-bar:has(> :nth-child(4)) .iconify:not(.animate-spin) {
+    display: none;
+  }
 }
 
 .no-scrollbar {
