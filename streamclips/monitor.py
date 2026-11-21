@@ -5,7 +5,7 @@ from __future__ import annotations
 import logging
 import time
 
-from . import db, eligibility, resources
+from . import control, db, eligibility, resources, taste
 from .config import Config
 from .eligibility import Observation
 from .twitch import AuthError, Helix, TokenProvider
@@ -148,20 +148,28 @@ class Monitor:
         tw = self.cfg["twitch"]
         rows = self.conn.execute("SELECT * FROM channels WHERE enabled=1 ORDER BY cfg_order").fetchall()
         fresh = {r["login"]: (r["meta_fresh_at"] or 0) >= now - tw["metadata_max_age_s"] for r in rows}
-        eligible = [r["login"] for r in rows if r["state"] in ("eligible", "recording", "starting", "waiting_capacity")
-                    and r["live"] and fresh[r["login"]]]
+        # The owner's choices (Streamers page): never, skip this stream, record now, favorite.
+        prefs = control.load(self.conn)
+        control.expire(self.conn, rows, prefs)
+        rank, blocked = control.ranks(rows, prefs)
+        # (a stream the owner skipped was in GTA VI; it counts again as soon as the skip ends)
+        eligible = [r["login"] for r in rows if r["state"] in ("eligible", "recording", "starting", "waiting_capacity",
+                                                                 "off_by_owner", "skipped_by_owner")
+                    and r["live"] and fresh[r["login"]] and r["login"] not in blocked]
         # Stale but recently eligible channels keep recording up to stale_stop_s (clamping
         # still stops at the last verified observation).
         stale_keep = [r["login"] for r in rows if r["desired_capture"] and not fresh[r["login"]]
-                      and (r["meta_fresh_at"] or 0) >= now - tw["stale_stop_s"]]
+                      and (r["meta_fresh_at"] or 0) >= now - tw["stale_stop_s"] and r["login"] not in blocked]
         recording = {r["login"] for r in rows if r["desired_capture"]}
         run = db.active_run(self.conn)
         since = run["started_at"] if run else now - 86400
         coverage = eligibility.coverage_since(self.conn, since, now)
         order = {r["login"]: r["cfg_order"] for r in rows}
         slots = int(self.cfg["capture"]["max_recordings"])
+        factor = ({k: v["factor"] for k, v in taste.table(self.conn, self.cfg).items()}
+                  if self.cfg["taste"].get("slots", True) else {})
         desired, waiting = eligibility.admit(eligible + [l for l in stale_keep if l not in eligible],
-                                             recording, slots, coverage, order)
+                                             recording, slots, coverage, order, rank, factor)
         with db.tx(self.conn):
             for r in rows:
                 login = r["login"]
@@ -173,6 +181,9 @@ class Monitor:
                              {"coverage_s": round(coverage.get(login, 0))})
                 if not fresh[login] and r["broadcaster_id"]:
                     state = "metadata_stale"
+                elif login in blocked and r["live"] and r["state"] in ("eligible", "recording", "starting", "waiting_capacity",
+                                                                         "off_by_owner", "skipped_by_owner"):
+                    state = blocked[login]
                 elif login in waiting:
                     state = "waiting_capacity"
                     if r["state"] != "waiting_capacity":
