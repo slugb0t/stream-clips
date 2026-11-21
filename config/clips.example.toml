@@ -21,6 +21,7 @@ quality = ["1080p60", "1080p", "936p60", "720p60", "best"]
 model = "/var/cache/clips/hf/hub/models--mobiuslabsgmbh--faster-whisper-large-v3-turbo/snapshots/0a363e9161cbc7ed1431c9597a8ceaf0c4f78fcf"
 device = "cuda"
 compute_type = "int8_float16"
+# gap_fill = true             # second pass for screaming the voice filter drops (see README)
 
 [render]
 default_layout = "fullwidth_blur"

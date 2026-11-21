@@ -40,6 +40,11 @@ flowchart LR
   source survives raw retention; then ASR (faster-whisper large-v3-turbo on the GPU),
   speech-aware boundary refinement, captions and an NVENC render. Round-robin across
   channels; hourly per-channel and global budgets defer (never drop) extra candidates.
+- **Shouting and screaming** (`asr.gap_fill*`): Whisper's voice filter drops screams over
+  loud gameplay. A second pass transcribes only the gaps the first left, each with about 30 s
+  of audio around it, and keeps a line only if it is confident, not a stock Whisper phrase,
+  not a repeat of nearby speech, and louder than the streamer's normal talking in the clip
+  (game characters and background talk are quieter). On recent clips it added about 2% words.
 - **Webcam layout** (`layout.*`): clips-posts asks the caption model's vision where the
   streamer's webcam is on 3 live frames at every stream and recording start, every 30
   minutes while recording, and on request (majority kind, median box, in the model's

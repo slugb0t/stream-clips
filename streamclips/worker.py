@@ -361,7 +361,7 @@ class Worker:
             "detection": {"peak_ratio": cand["peak_ratio"], "peak_capped": cand["peak_capped"], "peak_unique": cand["peak_unique"],
                           "baseline_capped": cand["baseline_capped"], "baseline_unique": cand["baseline_unique"],
                           "flags": _flags(cand)},
-            "asr": {k: tr[k] for k in ("model", "device", "compute_type", "asr_s", "load_s", "language")},
+            "asr": {k: tr.get(k) for k in ("model", "device", "compute_type", "asr_s", "load_s", "language", "gap_fill_words")},
             "render": {**rinfo, "layout": rcfg.get("layout", rcfg["default_layout"]), "duration_s": round(dur, 2),
                        "subtitle_version": 3, "caption_style": style,
                        "facecam": rcfg.get("facecam") if rcfg.get("layout") == "gameplay_facecam" else None,
