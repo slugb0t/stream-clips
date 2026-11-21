@@ -213,7 +213,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def _file(self, root: Path, rel: str, cache: str | None = None) -> None:
         p = (root / urllib.parse.unquote(rel)).resolve()
-        if not str(p).startswith(str(root)) or not p.is_file():
+        if not p.is_relative_to(root) or not p.is_file():
             return self._send(404, b"not found", "text/plain")
         size = p.stat().st_size
         ctype = TYPES.get(p.suffix.lower()) or mimetypes.guess_type(p.name)[0] or "application/octet-stream"
@@ -289,10 +289,11 @@ class Handler(BaseHTTPRequestHandler):
     def _app_file(self, path: str) -> None:
         """A file of the built app, else its index.html (the app routes /, /posts, /p/<id> and so on)."""
         root = self.app.webui
-        rel = urllib.parse.unquote(path).lstrip("/")
+        raw = path.lstrip("/")
+        rel = urllib.parse.unquote(raw)
         p = (root / rel).resolve() if rel else root
-        if rel and str(p).startswith(str(root)) and p.is_file():
-            return self._file(root, rel, "public, max-age=31536000, immutable" if rel.startswith("_nuxt/") else "no-cache")
+        if rel and p.is_relative_to(root) and p.is_file():
+            return self._file(root, raw, "public, max-age=31536000, immutable" if rel.startswith("_nuxt/") else "no-cache")
         if rel.startswith("_nuxt/") or rel.lower().endswith(ASSET_SUFFIXES):
             return self._send(404, b"not found", "text/plain")
         return self._file(root, "index.html", "no-store")
