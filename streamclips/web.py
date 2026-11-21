@@ -2,6 +2,11 @@
 
 web.allow_from limits which client addresses may connect at all (see config.py); with only the
 Proxmox host listed, the site answers tailnet requests relayed by the host and nothing else on the LAN.
+
+The site is the app in web/ (Nuxt, built into the release's webui/ folder by deploy/deploy.sh)
+talking to the JSON API in api.py under /api. Media and report files are served as files. The
+older server-rendered pages live on under /classic (their links and redirects get the prefix);
+without a built app (tests, a dev checkout) they are served at / as before.
 """
 
 from __future__ import annotations
@@ -22,11 +27,25 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
-from . import db, postdesk, streamerdesk, taste, topclips
+from . import api, db, postdesk, streamerdesk, taste, topclips
 from .config import Config
 
 REASONS = [*taste.TAGS_GOOD, *taste.TAGS_BAD]  # shared with the Posts page (the pilot list until 2026-11-20 was a subset)
 EVAL_REASONS = [("missed_highlight", "A clip-worthy moment was here"), ("nothing", "Nothing worth clipping")]
+WEBUI = Path(__file__).resolve().parent.parent / "webui"  # the built app, next to the package in a release
+CLASSIC = "/classic"
+TYPES = {".js": "text/javascript", ".mjs": "text/javascript", ".css": "text/css", ".json": "application/json",
+         ".svg": "image/svg+xml", ".woff2": "font/woff2", ".woff": "font/woff", ".ico": "image/x-icon",
+         ".webmanifest": "application/manifest+json", ".html": "text/html; charset=utf-8", ".txt": "text/plain; charset=utf-8"}
+ASSET_SUFFIXES = (".js", ".mjs", ".css", ".map", ".json", ".svg", ".png", ".ico", ".woff", ".woff2", ".webmanifest")
+_LINK = re.compile(r"""(\b(?:href|action)=)(["']?)/(?!/|media/|reports/|classic(?=[/"'\s>?]|$))""")
+
+
+def classic_links(text: str, prefix: str = CLASSIC) -> str:
+    """Point an old page's site links and form targets at /classic (not media or report files),
+    and add a link back to the app."""
+    text = _LINK.sub(lambda m: f"{m.group(1)}{m.group(2)}{prefix}/", text)
+    return text.replace("<strong>Clips</strong>", '<strong>Clips</strong><a href="/">New app</a>', 1)
 
 CSS = """
 :root{--bg:#0f1115;--fg:#e8e8ea;--mut:#9aa0a6;--card:#191c22;--line:#2a2e36;--acc:#7cc4ff;--ok:#5fd38d;--bad:#ff7b7b;--warn:#f5c26b}
@@ -56,6 +75,7 @@ class App:
         self.cfg = cfg
         self.media_root = Path(cfg["paths"]["media_root"]).resolve()
         self.reports_root = Path(cfg["paths"]["reports_root"]).resolve()
+        self.webui = WEBUI if (WEBUI / "index.html").is_file() else None
         self.tz = ZoneInfo(cfg["run"]["timezone"])
         self._local = threading.local()
         try:
@@ -105,6 +125,7 @@ def run_day(conn, t: float | None = None):
 class Handler(BaseHTTPRequestHandler):
     app: App
     server_version = "clips"
+    prefix = ""  # CLASSIC while serving an old page under /classic
 
     def log_message(self, fmt, *args):  # quiet
         pass
@@ -145,6 +166,8 @@ class Handler(BaseHTTPRequestHandler):
         return False
 
     def _send(self, code: int, body: bytes, ctype: str = "text/html; charset=utf-8", cookies: list[str] = ()) -> None:
+        if self.prefix and ctype.startswith("text/html"):
+            body = classic_links(body.decode(), self.prefix).encode()
         self.send_response(code)
         self.send_header("Content-Type", ctype)
         self.send_header("Content-Length", str(len(body)))
@@ -182,16 +205,18 @@ class Handler(BaseHTTPRequestHandler):
         self._send(code, json.dumps(obj, ensure_ascii=False, default=str).encode(), "application/json")
 
     def _redirect(self, to: str) -> None:
+        if self.prefix and to.startswith("/") and not to.startswith(("//", "/media/", "/reports/", self.prefix)):
+            to = self.prefix + to
         self.send_response(303)
         self.send_header("Location", to)
         self.end_headers()
 
-    def _file(self, root: Path, rel: str) -> None:
+    def _file(self, root: Path, rel: str, cache: str | None = None) -> None:
         p = (root / urllib.parse.unquote(rel)).resolve()
-        if not str(p).startswith(str(root)) or not p.is_file():
+        if not p.is_relative_to(root) or not p.is_file():
             return self._send(404, b"not found", "text/plain")
         size = p.stat().st_size
-        ctype = mimetypes.guess_type(p.name)[0] or "application/octet-stream"
+        ctype = TYPES.get(p.suffix.lower()) or mimetypes.guess_type(p.name)[0] or "application/octet-stream"
         if p.suffix in (".srt", ".ass", ".txt", ".md", ".jsonl"):
             ctype = "text/plain; charset=utf-8"
         rng = self.headers.get("Range")
@@ -216,6 +241,8 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Content-Type", ctype)
         self.send_header("Accept-Ranges", "bytes")
         self.send_header("Content-Length", str(end - start + 1))
+        if cache:
+            self.send_header("Cache-Control", cache)
         if code == 206:
             self.send_header("Content-Range", f"bytes {start}-{end}/{size}")
         if "download" in (urllib.parse.urlparse(self.path).query or ""):
@@ -242,49 +269,65 @@ class Handler(BaseHTTPRequestHandler):
         q = urllib.parse.parse_qs(u.query)
         path = u.path
         try:
-            if path == "/":
-                return self._send(200, self.status_page())
-            if path == "/api/status":
-                return self._send(200, json.dumps(status_json(self.app)).encode(), "application/json")
-            if path == "/posts":
-                lq, cookies = self._filters("pf", q, postdesk.FILTER_KEYS)
-                if "offset" in q:
-                    lq["offset"] = q["offset"]
-                return self._send(200, page(*postdesk.list_page(self.app, lq), nav="/posts"), cookies=cookies)
-            if path.startswith("/p/"):
-                lq, _ = self._filters("pf", {}, postdesk.FILTER_KEYS)
-                did, last = q.get("did", [""])[0], q.get("last", [""])[0]
-                return self._send(200, page(*postdesk.post_page(self.app, urllib.parse.unquote(path[3:]), lq, did, last),
-                                            nav="/posts"))
-            if path == "/queue":
-                return self._send(200, page(*postdesk.queue_page(self.app), nav="/queue"))
-            if path == "/streamers":
-                return self._send(200, page(*streamerdesk.page(self.app, q.get("msg", [""])[0][:200]), nav="/streamers"))
-            if path == "/api/posts":
-                return self._json(200, postdesk.api_list(self.app, q))
-            if path.startswith("/api/posts/"):
-                got = postdesk.api_get(self.app, urllib.parse.unquote(path[len("/api/posts/"):]))
-                return self._json(200 if got else 404, got or {"error": "not found"})
-            if path == "/api/feedback":
-                return self._json(200, postdesk.api_feedback(self.app, q))
-            if path == "/review":
-                rq, cookies = self._filters("rf", q, ("status", "channel"))
-                return self._send(200, self.review_page(rq), cookies=cookies)
-            if path.startswith("/c/"):
-                return self._send(200, self.candidate_page(path[3:]))
-            if path == "/eval":
-                return self._send(200, self.eval_page())
-            if path.startswith("/e/"):
-                return self._send(200, self.eval_detail(path[3:]))
-            if path == "/reports":
-                return self._send(200, self.reports_page())
-            if path.startswith("/reports/"):
-                return self._file(self.app.reports_root, path[len("/reports/"):])
+            if path.startswith("/api/"):
+                return self._json(*api.route(self.app, "GET", path, q))
             if path.startswith("/media/"):
                 return self._file(self.app.media_root, path[len("/media/"):])
-            return self._send(404, page("Not found", "<p>Not found</p>"))
+            if path.startswith("/reports/"):
+                return self._file(self.app.reports_root, path[len("/reports/"):])
+            if path == CLASSIC or path.startswith(CLASSIC + "/"):
+                self.prefix = CLASSIC
+                return self._classic_get(path[len(CLASSIC):] or "/", q)
+            if self.app.webui:
+                return self._app_file(path)
+            return self._classic_get(path, q)
         except Exception as exc:
+            if path.startswith("/api/"):
+                return self._json(500, {"error": repr(exc)})
             return self._send(500, page("Error", f"<pre>{html.escape(repr(exc))}</pre>"))
+
+    def _app_file(self, path: str) -> None:
+        """A file of the built app, else its index.html (the app routes /, /posts, /p/<id> and so on)."""
+        root = self.app.webui
+        raw = path.lstrip("/")
+        rel = urllib.parse.unquote(raw)
+        p = (root / rel).resolve() if rel else root
+        if rel and p.is_relative_to(root) and p.is_file():
+            return self._file(root, raw, "public, max-age=31536000, immutable" if rel.startswith("_nuxt/") else "no-cache")
+        if rel.startswith("_nuxt/") or rel.lower().endswith(ASSET_SUFFIXES):
+            return self._send(404, b"not found", "text/plain")
+        return self._file(root, "index.html", "no-store")
+
+    def _classic_get(self, path: str, q: dict):
+        """The older server-rendered pages."""
+        if path == "/":
+            return self._send(200, self.status_page())
+        if path == "/posts":
+            lq, cookies = self._filters("pf", q, postdesk.FILTER_KEYS)
+            if "offset" in q:
+                lq["offset"] = q["offset"]
+            return self._send(200, page(*postdesk.list_page(self.app, lq), nav="/posts"), cookies=cookies)
+        if path.startswith("/p/"):
+            lq, _ = self._filters("pf", {}, postdesk.FILTER_KEYS)
+            did, last = q.get("did", [""])[0], q.get("last", [""])[0]
+            return self._send(200, page(*postdesk.post_page(self.app, urllib.parse.unquote(path[3:]), lq, did, last),
+                                        nav="/posts"))
+        if path == "/queue":
+            return self._send(200, page(*postdesk.queue_page(self.app), nav="/queue"))
+        if path == "/streamers":
+            return self._send(200, page(*streamerdesk.page(self.app, q.get("msg", [""])[0][:200]), nav="/streamers"))
+        if path == "/review":
+            rq, cookies = self._filters("rf", q, ("status", "channel"))
+            return self._send(200, self.review_page(rq), cookies=cookies)
+        if path.startswith("/c/"):
+            return self._send(200, self.candidate_page(path[3:]))
+        if path == "/eval":
+            return self._send(200, self.eval_page())
+        if path.startswith("/e/"):
+            return self._send(200, self.eval_detail(path[3:]))
+        if path == "/reports":
+            return self._send(200, self.reports_page())
+        return self._send(404, page("Not found", "<p>Not found</p>"))
 
     def do_HEAD(self):
         return self.do_GET()
@@ -297,14 +340,20 @@ class Handler(BaseHTTPRequestHandler):
         n = int(self.headers.get("Content-Length") or 0)
         raw = self.rfile.read(n).decode()
         path = urllib.parse.urlparse(self.path).path
-        if path.startswith("/api/posts/"):
+        if path.startswith("/api/"):
             try:
                 body = json.loads(raw or "{}")
             except json.JSONDecodeError:
                 return self._json(400, {"error": "invalid JSON"})
-            cid = urllib.parse.unquote(path[len("/api/posts/"):])
-            ok, msg = postdesk.handle_action(self.app, cid, body, str(body.get("source") or "api")[:40])
-            return self._json(200 if ok else 400, {"ok": ok, "message": msg, "post": postdesk.api_get(self.app, cid)})
+            if not isinstance(body, dict):
+                return self._json(400, {"error": "expected a JSON object"})
+            try:
+                return self._json(*api.route(self.app, "POST", path, {}, body))
+            except Exception as exc:
+                return self._json(500, {"error": repr(exc)})
+        if path.startswith(CLASSIC + "/"):
+            self.prefix = CLASSIC
+            path = path[len(CLASSIC):]
         form = urllib.parse.parse_qs(raw, keep_blank_values=True)
         conn = self.app.conn()
         if path.startswith("/p/"):
@@ -354,21 +403,8 @@ class Handler(BaseHTTPRequestHandler):
         return self._send(404, b"not found", "text/plain")
 
     def _save_review(self, conn, target: str, kind: str, form: dict) -> None:
-        verdict = form.get("verdict", [""])[0]
-        if verdict not in ("accept", "reject", "unsure", "missed", "nothing"):
-            return
-        opened = float(form.get("opened", ["0"])[0] or 0)
-        seconds = round(time.time() - opened, 1) if opened else None
-        if kind == "candidate":
-            taste.save_review(conn, target, verdict, form.get("reason", []), form.get("note", [""])[0], "review", seconds)
-        else:
-            conn.execute("INSERT INTO reviews(target_id,kind,t,verdict,reasons,note,seconds,page) VALUES(?,?,?,?,?,?,?,?)",
-                         (target, kind, time.time(), verdict, json.dumps(form.get("reason", [])),
-                          form.get("note", [""])[0][:2000], seconds, "review"))
-        if kind == "candidate":  # ratings count toward the streamer's taste too
-            row = conn.execute("SELECT login FROM candidates WHERE id=?", (target,)).fetchone()
-            if row:
-                taste.rescore(conn, self.app.cfg, row["login"])
+        api.save_review(self.app, target, kind, form.get("verdict", [""])[0], form.get("reason", []),
+                        form.get("note", [""])[0], float(form.get("opened", ["0"])[0] or 0) or None)
 
     # -- pages -------------------------------------------------------------------
     def status_page(self) -> bytes:

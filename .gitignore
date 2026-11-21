@@ -9,3 +9,8 @@ deploy/deploy.env
 *.jpg
 *.png
 secrets/
+web/node_modules/
+web/.nuxt/
+web/.output/
+web/.data/
+web/dist

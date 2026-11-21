@@ -1,0 +1,236 @@
+// Shapes of the JSON the review site's API (streamclips/api.py) returns.
+
+export interface Tag { key: string, label: string }
+export interface Review { t: number, verdict: string, label: string, badge: string, tags: string[], text: string, page: string }
+export interface ChatLine { t: number, time: string, name: string, text: string }
+export interface Platform { key: string, label: string, state: string | null, url: string, auto: boolean, at: number | null, error: string }
+export interface TwitchClip { title?: string, views?: number, url?: string, rank?: number, clipped_by?: string }
+
+export interface PostItem {
+  id: string
+  login: string
+  media_onset: number
+  duration_s: number
+  peak_ratio: number | null
+  peak_unique: number | null
+  source: string
+  twitch_clip: TwitchClip | null
+  video_url: string
+  clean_url: string
+  thumb_url: string
+  page: string
+  video_deleted: boolean
+  status: string | null
+  status_by?: string
+  status_at?: number
+  options?: string[]
+  caption?: string | null
+  hashtags?: string[]
+  post_text?: string
+  rating?: number | null
+  rating_reason?: string | null
+  score?: number | null
+  plan_day?: string | null
+  slot?: string | null
+  error?: string | null
+  signal?: string
+  verdict?: string | null
+  status_label?: string | null
+}
+
+export interface PostFilters { status: string, channel: string, sort: string }
+
+export interface PostsList {
+  items: PostItem[]
+  count: number
+  offset: number
+  more: boolean
+  counts: Record<string, number>
+  logins: string[]
+  tabs: Tag[]
+  sorts: Tag[]
+  filters: PostFilters
+}
+
+export interface PostDetail extends PostItem {
+  transcript: string
+  caption_text: string
+  why: Record<string, string>
+  nav: { prev: string | null, next: string | null, pos: number | null, total: number, label: string }
+  tags: { good: Tag[], bad: Tag[], ticked: string[], last: Review | null }
+  chat: ChatLine[]
+  history: { t: number, text: string }[]
+  posting: Platform[]
+  done: boolean
+  done_at: number | null
+  instagram_ready: boolean
+  limits: { max_caption_chars: number, max_tags: number }
+  credit: string
+  download_name: string
+  purge_label: string
+  purged_at: number | null
+  actions: string[]
+  lookback_h: number
+  status_by_label: string
+}
+
+export interface ActionResult { ok: boolean, message: string, next?: string | null }
+export interface PostActionResult extends ActionResult { post: PostDetail | null }
+
+export interface PlanItem { id: string, login: string, slot: string | null, status: string, status_label: string, thumb: string, caption: string, done: boolean }
+export interface StreamState { login: string, state: string, label: string, viewers: number | null }
+export interface Warning { kind: string, title: string, text: string, clip?: string }
+export interface Disk { raw_gb: number, raw_quota_gb: number, media_used_gb: number }
+export interface Run { run_id: string, started_at: number, planned_end: number, ended_at: number | null, day: number }
+
+export interface Today {
+  day: string
+  now: number
+  plan: { count: number, min: number, max: number, slots: string[], autopick_at: string, items: PlanItem[] }
+  counts: Record<string, number>
+  clips_24h: number
+  recording: StreamState[]
+  waiting: StreamState[]
+  slots: number
+  health: { services: Record<string, boolean>, twitch_auth: boolean }
+  warnings: Warning[]
+  disk: Disk
+  run: Run | null
+  run_days: number
+}
+
+export interface QueueItem {
+  id: string
+  login: string
+  slot: string
+  status: string
+  status_label: string
+  states: string[]
+  thumb: string
+  video: string
+  download_name: string
+  text: string
+  due: boolean
+}
+export interface Queue {
+  days: { day: string, label: string, items: QueueItem[] }[]
+  done_7d: number
+  min_per_day: number
+  max_per_day: number
+  slots: string[]
+  autopick_at: string
+}
+
+export interface Streamer {
+  login: string
+  name: string
+  state: string
+  state_label: string
+  tone: string
+  live: boolean
+  viewers: number
+  title: string
+  mode: string
+  picked: boolean
+  skipped: boolean
+  covered_s: number
+  clips_24h: number
+  taste: { approved: number, rejected: number, factor: number, budget: number, text: string }
+  cam: string
+  frame: string | null
+  asked: string | null
+  actions: { swap: string[], skip: boolean, clear: boolean, measure: boolean }
+}
+export interface Streamers {
+  streamers: Streamer[]
+  slots: number
+  used: number
+  poll_s: number
+  modes: Tag[]
+  learned: { n_good: number, n_bad: number, good: (Tag & { n: number })[], bad: (Tag & { n: number })[] }
+}
+
+export interface ChannelStatus {
+  login: string
+  state: string
+  label: string
+  game: string | null
+  viewers: number | null
+  desired: boolean
+  quality: string | null
+  last_segment_age_s: number | null
+  last_chat_age_s: number | null
+  latency_s: number | null
+}
+export interface Status {
+  now: number
+  run: Run | null
+  run_days: number
+  timezone: string
+  heartbeats_age_s: Record<string, number | null>
+  auth: { ok?: boolean }
+  channels: ChannelStatus[]
+  candidates_24h: Record<string, number>
+  oldest_queued_age_s: number | null
+  disk: Disk
+  events: { t: number, time: string, login: string, kind: string, detail: string }[]
+}
+
+export interface CandCard {
+  id: string
+  login: string
+  status: string
+  preset: string
+  thumb: string
+  media_onset: number | null
+  duration_s: number
+  peak_ratio: number | null
+  verdict: string | null
+  badge: string | null
+}
+export interface ReviewList {
+  sample: { day: number, done: number, total: number, items: CandCard[] } | null
+  items: CandCard[]
+  statuses: string[]
+  logins: string[]
+  filters: { status: string, channel: string }
+}
+export interface Candidate {
+  id: string
+  login: string
+  status: string
+  status_reason: string
+  preset: string
+  media_onset: number | null
+  duration_s: number
+  files: { video: string, clean: string, srt: string, post_text: string, snippet: string, thumb: string } | null
+  purged_at: number | null
+  purge_note: string
+  transcript: string
+  caption_text: string
+  chat: ChatLine[]
+  reviews: Review[]
+  tags: { good: Tag[], bad: Tag[], ticked: string[] }
+  next: string | null
+  newer: string | null
+  story: boolean
+  has_post: boolean
+  details: { label: string, value: string }[]
+  opened_at: number
+}
+
+export interface EvalItem { id: string, login: string, t_start: number, time: string, verdict: string | null }
+export interface Evals { items: EvalItem[], rated: number, timezone: string }
+export interface EvalDetail {
+  id: string
+  login: string
+  t_start: number
+  time: string
+  video: string | null
+  rule: string
+  last: { verdict: string, note: string, t: number } | null
+  next: string | null
+  opened_at: number
+}
+
+export interface ReportFile { path: string, folder: string, name: string, kind: string, size: number, mtime: number, url: string }
