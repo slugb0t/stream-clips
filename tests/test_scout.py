@@ -97,6 +97,7 @@ class ScoutTest(unittest.TestCase):
         self.assertEqual((p["game_id"], p["language"]), (GTA, "en"))
         run = self.conn.execute("SELECT * FROM scout_runs").fetchone()
         self.assertEqual((run["ok"], run["n"], run["interval_s"]), (1, 2, 600.0))
+        self.assertEqual({r[0] for r in self.conn.execute("SELECT login FROM scout_users")}, {"alpha", "kai"})
 
     def test_failed_sample_is_noted_and_scores_nothing(self):
         self.h.fail = True

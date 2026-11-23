@@ -126,6 +126,14 @@ def sample(conn, cfg, helix, now: float | None = None) -> dict:
                      "VALUES(?,1,?,?,?,?,NULL)", (now, len(seen), recording, slots, interval))
         conn.executemany("INSERT INTO scout_samples(t, login, user_id, name, game_id, viewers, title, started_at, watched) "
                          "VALUES(?,?,?,?,?,?,?,?,?)", [(now, *v) for v in seen.values()])
+    # profile pictures for the cards: streamers seen for the first time (or a week ago), one call at most
+    fresh = {r[0] for r in conn.execute("SELECT login FROM scout_users WHERE fetched_at>?", (now - USERS_MAX_AGE_S,))}
+    need = [login for login in seen if login not in fresh][:100]
+    if need:
+        try:
+            _save_users(conn, helix.users(need), now)
+        except Exception as exc:  # noqa: BLE001  (pictures are a nicety)
+            log.warning("scout users: %s", exc)
     return {"ok": True, "streams": len(seen), "recording": recording, "slots": slots}
 
 
