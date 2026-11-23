@@ -143,13 +143,17 @@ class PublishTest(unittest.TestCase):
             def request(self, method, url, params=None, timeout=None):
                 if url.endswith("/oauth/access_token"):
                     return FakeResponse(body={"access_token": "LONG-USER"})
+                if url.endswith("/me/permissions"):
+                    return FakeResponse(body={"data": [{"permission": p, "status": "granted"} for p in instagram.PERMISSIONS
+                                                       if p != "pages_manage_posts"]
+                                            + [{"permission": "pages_manage_posts", "status": "declined"}]})
                 return FakeResponse(body={"data": [
                     {"id": "P0", "name": "Other page", "access_token": "X"},
                     {"id": "P1", "name": "Dead in Chat", "access_token": TOKEN,
                      "instagram_business_account": {"id": "IG9", "username": "deadinchat"}}]})
 
         info = instagram.login(self.cfg["instagram"], "app", "app-secret", "short", session=LoginSession())
-        self.assertEqual((info["username"], info["page_name"]), ("deadinchat", "Dead in Chat"))
+        self.assertEqual((info["username"], info["page_name"], info["missing"]), ("deadinchat", "Dead in Chat", ["pages_manage_posts"]))
         self.assertNotIn(TOKEN, json.dumps(info))
         stored = instagram.load_token(self.cfg["instagram"])
         self.assertEqual((stored["page_token"], stored["ig_user_id"]), (TOKEN, "IG9"))

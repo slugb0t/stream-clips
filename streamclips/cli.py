@@ -125,7 +125,12 @@ def _ig(cfg, args) -> int:
             token = getpass.getpass("User access token: ").strip()
             info = instagram.login(icfg, app_id, secret, token, args.username)
             print(f"Connected @{info['username']} through the Facebook Page '{info['page_name']}'. "
-                  f"Publishing is {'on' if icfg['enabled'] else 'still off (instagram.enabled = false)'}.")
+                  f"Instagram publishing is {'on' if icfg['enabled'] else 'still off (instagram.enabled = false)'}, "
+                  f"Facebook Reels {'on' if cfg['facebook']['enabled'] else 'still off (facebook.enabled = false)'}.")
+            if info.get("missing"):
+                print("Missing permissions (generate the token again with these ticked): " + ", ".join(info["missing"]))
+            elif info.get("missing") is None:
+                print("Could not check the token's permissions.")
             return 0
         if args.ig_cmd == "logout":
             Path(icfg["token_path"]).unlink(missing_ok=True)
@@ -167,6 +172,47 @@ def _ig(cfg, args) -> int:
             return 0
     except instagram.InstagramError as exc:
         print(f"Instagram: {exc}", file=sys.stderr)
+        return 1
+    return 2
+
+
+def _fb(cfg, args) -> int:
+    """`clips fb status|publish`: Facebook Reels through the Page of `clips ig login`."""
+    from . import facebook, instagram
+
+    try:
+        client = facebook.Client(cfg)
+        if args.fb_cmd == "status":
+            page = client.page_info()
+            print(f"Page '{page.get('name')}'. Publishing enabled: {cfg['facebook']['enabled']}, "
+                  f"automatic: {cfg['facebook']['auto_publish']}.")
+            return 0
+        if args.fb_cmd == "publish":
+            if not args.candidate:
+                print("usage: clips fb publish <candidate> [--dry-run]", file=sys.stderr)
+                return 2
+            conn = db.connect(cfg["paths"]["state_db"])
+            row = conn.execute("SELECT * FROM posts WHERE candidate_id=?", (args.candidate,)).fetchone()
+            cand = conn.execute("SELECT * FROM candidates WHERE id=?", (args.candidate,)).fetchone()
+            if row is None or cand is None:
+                print("no such post", file=sys.stderr)
+                return 1
+            if args.dry_run:
+                icfg = cfg["instagram"]
+                tmp = Path(icfg["tmp_dir"]) / f"fb-dryrun-{args.candidate}.mp4"
+                try:
+                    instagram.prepare(Path(cand["dir"]) / "portrait.mp4", tmp, int(icfg["audio_kbps"]))
+                    size = tmp.stat().st_size
+                finally:
+                    tmp.unlink(missing_ok=True)
+                print(json.dumps({"page": client.page_info().get("name"),
+                                  "description": instagram.post_text(row, cand["login"], cfg["posts"]),
+                                  "upload_mb": round(size / 2**20, 1), "would_publish": True}, indent=1, ensure_ascii=False))
+                return 0
+            print(facebook.publish_post(conn, cfg, args.candidate, "cli") or "published (link not available)")
+            return 0
+    except (facebook.FacebookError, instagram.InstagramError) as exc:
+        print(f"Facebook: {exc}", file=sys.stderr)
         return 1
     return 2
 
@@ -231,6 +277,10 @@ def main(argv=None) -> int:
     sp.add_argument("candidate", nargs="?")
     sp.add_argument("--dry-run", action="store_true", help="publish: prepare and check everything, post nothing")
     sp.add_argument("--username", default="", help="login: pick the Page linked to this Instagram account")
+    sp = sub.add_parser("fb", help="Facebook Reels publishing (same login as ig): status, publish")
+    sp.add_argument("fb_cmd", choices=("status", "publish"))
+    sp.add_argument("candidate", nargs="?")
+    sp.add_argument("--dry-run", action="store_true", help="publish: prepare and check everything, post nothing")
     args = p.parse_args(argv)
     _setup_logging(args.verbose)
     cfg = config_mod.load(args.config)
@@ -271,6 +321,8 @@ def main(argv=None) -> int:
                                               "gen_s", "error")}, indent=1, ensure_ascii=False))
     elif args.cmd == "ig":
         return _ig(cfg, args)
+    elif args.cmd == "fb":
+        return _fb(cfg, args)
     elif args.cmd == "init-db":
         conn = db.connect(cfg["paths"]["state_db"])
         db.init(conn)

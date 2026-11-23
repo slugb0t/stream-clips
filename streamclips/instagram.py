@@ -30,6 +30,9 @@ log = logging.getLogger("clips.instagram")
 
 AUTO_MODES = publish.AUTO_MODES
 CAPTION_MAX, HASHTAG_MAX = 2200, 30
+# The token's permissions: publishing (Instagram, Facebook Reels) and reading the numbers back.
+PERMISSIONS = ("instagram_basic", "instagram_content_publish", "instagram_manage_insights", "pages_show_list",
+               "pages_read_engagement", "pages_manage_posts", "read_insights")
 
 
 class InstagramError(RuntimeError):
@@ -175,6 +178,12 @@ def login(icfg: dict, app_id: str, app_secret: str, user_token: str, username: s
     long_user = get("oauth/access_token", grant_type="fb_exchange_token", client_id=app_id,
                     client_secret=app_secret, fb_exchange_token=user_token)["access_token"]
     secrets.append(long_user)
+    try:  # what the token may do: posting to Instagram and Facebook, reading their numbers
+        granted = {p.get("permission") for p in get("me/permissions", access_token=long_user).get("data", [])
+                   if p.get("status") == "granted"}
+        missing = [p for p in PERMISSIONS if p not in granted]
+    except InstagramError:
+        missing = None
     pages = get("me/accounts", access_token=long_user,
                 fields="id,name,access_token,instagram_business_account{id,username}").get("data", [])
     linked = [p for p in pages if p.get("instagram_business_account")]
@@ -188,7 +197,7 @@ def login(icfg: dict, app_id: str, app_secret: str, user_token: str, username: s
             "ig_user_id": page["instagram_business_account"]["id"],
             "username": page["instagram_business_account"].get("username", ""), "saved_at": time.time()}
     save_token(icfg, data)
-    return {k: v for k, v in data.items() if k != "page_token"}
+    return {**{k: v for k, v in data.items() if k != "page_token"}, "missing": missing}
 
 
 # -- file and caption ---------------------------------------------------------------
