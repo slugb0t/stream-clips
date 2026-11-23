@@ -15,7 +15,8 @@ import urllib.parse
 from datetime import datetime
 from pathlib import Path
 
-from . import analytics, control, db, eligibility, instagram, layout, postdesk, posts, scout, streamerdesk, taste, topclips, watch
+from . import (analytics, control, db, eligibility, instagram, layout, postdesk, posts, publish, scout, streamerdesk, taste,
+               topclips, watch)
 
 SOURCE = "dorian"  # who acts through the app: the owner, as the classic forms record it
 LIST_KEYS = postdesk.FILTER_KEYS  # status, channel, sort
@@ -63,9 +64,10 @@ def _warnings(conn) -> list[dict]:
     err = db.meta_get(conn, "posts_llm_error")
     if isinstance(err, dict):
         out.append({"kind": "caption_model", "title": "Caption model", "text": err.get("error", "")})
-    ig = db.meta_get(conn, "instagram_error")
-    if isinstance(ig, dict):
-        out.append({"kind": "instagram", "title": "Instagram", "text": ig.get("error", ""), "clip": ig.get("candidate")})
+    for key in publish.PLATFORMS:
+        e = db.meta_get(conn, f"{key}_error")
+        if isinstance(e, dict):
+            out.append({"kind": key, "title": publish.LABELS[key], "text": e.get("error", ""), "clip": e.get("candidate")})
     return out
 
 
@@ -97,14 +99,20 @@ def posts_list(app, q: dict) -> dict:
             "filters": {"status": _q(q, "status", "review"), "channel": _q(q, "channel"), "sort": _q(q, "sort", "score")}}
 
 
+PUBLISH_ACTION = {"instagram": "ig_publish", "facebook": "fb_publish"}
+
+
 def _posting(app, p) -> list[dict]:
-    """Per platform: posted (by hand or automatically), publishing, failed, or not yet."""
+    """Per platform: posted (by hand or automatically), publishing, failed, or not yet; and whether
+    the app can publish it there (Instagram, Facebook)."""
     out = []
     for k, label in postdesk.platforms(app.cfg):
-        e = instagram.ig_entry(p["posted"]) if k == "instagram" else _jl(p["posted"], {}).get(k)
-        state = (e or {}).get("state", "done") if e else None
+        e = publish.entry(p["posted"], k)
+        state = e.get("state", "done") if e else None
+        can = k in PUBLISH_ACTION and publish.ready(app.cfg, k)
         out.append({"key": k, "label": label, "state": state, "url": (e or {}).get("url") or "",
-                    "auto": (e or {}).get("by") == "auto", "at": (e or {}).get("at"), "error": (e or {}).get("error", "")})
+                    "auto": (e or {}).get("by") == "auto", "at": (e or {}).get("at"), "error": (e or {}).get("error", ""),
+                    "publish_action": PUBLISH_ACTION[k] if can else None})
     return out
 
 
@@ -308,7 +316,7 @@ def queue(app) -> dict:
         f = postdesk._files(app, {"dir": r["dir"], "login": r["c_login"], "id": r["cid"]})
         states = []
         for k, lbl in postdesk.platforms(app.cfg):
-            e = instagram.ig_entry(r["posted"]) if k == "instagram" else posted.get(k)
+            e = publish.entry(r["posted"], k)
             if e:
                 s = e.get("state", "done")
                 states.append(f"{lbl} {'posted' if s == 'done' else s}")

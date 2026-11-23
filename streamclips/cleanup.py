@@ -4,7 +4,8 @@ Always kept: thumbnail, captions, transcript, chat excerpt, metadata and post te
 hundred KB per clip), so pages, history and the taste signal keep working. Deleted:
 
   - Done on the post desk (posted by hand): the videos, right away
-  - posted by the app (Instagram) or marked "Posted on ...": after cleanup.posted_after_h
+  - posted by the app (Instagram, Facebook) or marked "Posted on ...": after cleanup.posted_after_h
+  - either way not while Instagram or Facebook would still post it by themselves (publish.pending)
   - rejected: after cleanup.rejected_after_h (time to change your mind)
   - drafts held back from the day's shortlist: after cleanup.held_after_h
   - never approved (drafts, no draft, deferred, failed): after cleanup.unreviewed_after_h
@@ -27,7 +28,7 @@ import shutil
 import time
 from pathlib import Path
 
-from . import db
+from . import db, publish
 
 log = logging.getLogger("clips.cleanup")
 
@@ -57,6 +58,8 @@ def plan(c: dict, now: float, ccfg: dict, protected: bool = False, child_busy: b
     source = [] if c.get("preset", "short") != "short" or child_busy else list(SOURCE)
     full = video_files(c.get("preset", "short")) + source
     ps = c.get("p_status")
+    if ps in ("approved", "auto_picked", "posted") and c.get("publish_pending"):
+        return [], None  # Instagram or Facebook still posts it by itself
     if ps == "posted":
         try:
             posted = json.loads(c.get("p_posted") or "{}")
@@ -138,9 +141,16 @@ def _layout_frames(root: Path, keep_days: float, now: float, dry_run: bool) -> i
 def _rows(conn, where: str = "", args: tuple = ()) -> list[dict]:
     return [dict(r) for r in conn.execute(
         "SELECT c.id, c.login, c.status, c.preset, c.parent_id, c.dir, c.ready_at, c.created_at, "
-        "p.status AS p_status, p.status_at AS p_status_at, p.posted AS p_posted "
+        "p.status AS p_status, p.status_at AS p_status_at, p.posted AS p_posted, p.planned_as AS p_planned_as, "
+        "p.plan_day AS p_plan_day, p.slot AS p_slot "
         "FROM candidates c LEFT JOIN posts p ON p.candidate_id=c.id "
         f"WHERE c.purged_at IS NULL AND c.dir IS NOT NULL {where}", args)]
+
+
+def _post_view(c: dict) -> dict:
+    """The post fields publish.pending reads, from a _rows() row."""
+    return {"status": c.get("p_status"), "planned_as": c.get("p_planned_as"), "posted": c.get("p_posted"),
+            "plan_day": c.get("p_plan_day"), "slot": c.get("p_slot")}
 
 
 def _shortlist_ids(conn) -> set[str] | None:
@@ -162,6 +172,7 @@ def run(conn, cfg, dry_run: bool = False, now: float | None = None) -> dict:
     on_list = _shortlist_ids(conn)
     for c in _rows(conn):
         c["held"] = on_list is not None and c["id"] not in on_list
+        c["publish_pending"] = bool(c.get("p_status") in publish.PLANNED and publish.pending(cfg, _post_view(c), now))
         d = Path(c["dir"])
         if not _inside(root, d):
             continue
@@ -256,6 +267,8 @@ def purge_now(conn, cfg, cid: str, reason: str) -> int:
     now = time.time()
     if c["id"] in _protected(conn, cfg["cleanup"], now) or not _inside(root, Path(c["dir"])):
         return 0
+    if c.get("p_status") in publish.PLANNED and publish.pending(cfg, _post_view(c), now):
+        return 0  # Instagram or Facebook still posts it; run() cleans up after that
     busy = conn.execute(f"SELECT 1 FROM candidates WHERE parent_id=? AND status IN ({','.join('?' * len(IN_FLIGHT))})",
                         (cid, *IN_FLIGHT)).fetchone()
     names = video_files(c["preset"] or "short") + ([] if busy or (c["preset"] or "short") != "short" else list(SOURCE))

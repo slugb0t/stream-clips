@@ -354,13 +354,15 @@ class PostService:
         self.backoff_until = 0.0
 
     def run(self) -> None:
-        from . import instagram  # imports this module; loaded lazily to avoid a cycle
+        from . import facebook, instagram, publish  # they import this module; loaded lazily to avoid a cycle
 
         db.event(self.conn, "service_start", detail="posts")
         self.conn.execute("UPDATE posts SET status='regen' WHERE status='drafting'")
-        instagram.recover_interrupted(self.conn)
+        for key in publish.PLATFORMS:
+            publish.recover_interrupted(self.conn, key)
         analytics.recover_reads(self.conn)
         ig_state: dict = {}
+        fb_state: dict = {}
         layout_state: dict = {}
         read_state: dict = {}
         while True:
@@ -377,11 +379,12 @@ class PostService:
             except Exception:  # noqa: BLE001
                 log.exception("layout step failed")
                 layout_state["backoff_until"] = time.time() + 300
-            try:  # publishing first: it is tied to a time slot, drafting is not
-                busy = instagram.publish_step(self.conn, self.cfg, ig_state)
-            except Exception:  # noqa: BLE001
-                log.exception("instagram step failed")
-                ig_state["backoff_until"] = time.time() + 1800
+            for name, publisher, st in (("instagram", instagram, ig_state), ("facebook", facebook, fb_state)):
+                try:  # publishing before drafting: it is tied to a time slot, drafting is not
+                    busy = publisher.publish_step(self.conn, self.cfg, st) or busy
+                except Exception:  # noqa: BLE001
+                    log.exception("%s step failed", name)
+                    st["backoff_until"] = time.time() + 1800
             try:
                 if self.pcfg["enabled"]:
                     busy = self.draft_next() or busy
