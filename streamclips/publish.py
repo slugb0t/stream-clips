@@ -1,0 +1,191 @@
+"""Posting on Instagram and Facebook through Meta's official API: what both platforms share.
+
+Each platform keeps its state in posts.posted[<platform>]:
+  {"state": "queued" | "publishing" | "done" | "failed", "at", "by", "url", "id", "error", "attempts"}
+Entries without "state" are manual "Posted on ..." marks and count as done. The upload itself is
+in instagram.py and facebook.py (publish_post); this module decides what goes out when.
+
+What goes out when (step(), called by the posts service, one post per tick and platform):
+  - the owner's "Publish to ... now" first, at once
+  - with <platform>.auto_publish "approved" (or "all": also the 18:00 auto-picks), every planned
+    post whose slot has passed, the earliest first, at least min_gap_min apart, up to
+    max_overdue_h late, max_attempts tries. A post that was Done (posted on TikTok by hand) or
+    already went out on the other platform still goes out: posts.planned_as remembers whether it
+    was approved or auto-picked.
+pending() says whether a platform would still post a clip, so clean-up keeps its video until then.
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+import time
+from datetime import datetime
+from zoneinfo import ZoneInfo
+
+from . import db
+
+log = logging.getLogger("clips.publish")
+PLATFORMS = ("instagram", "facebook")
+LABELS = {"instagram": "Instagram", "facebook": "Facebook"}
+WHERE = {"instagram": "Instagram profile", "facebook": "Facebook Page"}
+AUTO_MODES = {"off": (), "approved": ("approved",), "all": ("approved", "auto_picked")}
+PLANNED = ("approved", "auto_picked", "posted")  # = posts.PLANNED (posts imports the publishers)
+
+
+def _posted(posted_json) -> dict:
+    try:
+        p = json.loads(posted_json or "{}") if isinstance(posted_json, str) else (posted_json or {})
+    except json.JSONDecodeError:
+        return {}
+    return p if isinstance(p, dict) else {}
+
+
+def entry(posted_json, key: str) -> dict | None:
+    e = _posted(posted_json).get(key)
+    if not isinstance(e, dict):
+        return None
+    return dict(e, state="done") if "state" not in e else e
+
+
+def set_entry(conn, cid: str, key: str, value: dict, **post_fields) -> None:
+    row = conn.execute("SELECT posted FROM posts WHERE candidate_id=?", (cid,)).fetchone()
+    posted = _posted(row["posted"] if row else None)
+    posted[key] = value
+    db.update(conn, "posts", "candidate_id", cid, posted=json.dumps(posted), updated_at=time.time(), **post_fields)
+
+
+def planned_as(row) -> str | None:
+    """approved or auto_picked: what the post was before it became posted (Done, a platform)."""
+    st = row["status"]
+    if st in ("approved", "auto_picked"):
+        return st
+    try:
+        return row["planned_as"]
+    except (KeyError, IndexError):
+        return None
+
+
+def posted_fields(conn, cid: str, by: str, now: float) -> dict:
+    """Post fields for "it is posted now", keeping in planned_as what it was planned as."""
+    row = conn.execute("SELECT status, planned_as FROM posts WHERE candidate_id=?", (cid,)).fetchone()
+    return {"status": "posted", "status_by": by, "status_at": now, "planned_as": planned_as(row) if row else None}
+
+
+def ready(cfg, key: str) -> bool:
+    from . import facebook, instagram  # they import this module
+
+    return (instagram if key == "instagram" else facebook).ready(cfg)
+
+
+def request_publish(conn, cid: str, by: str, key: str) -> tuple[bool, str]:
+    """Owner pressed "Publish to ... now": the posts service picks it up within a minute."""
+    row = conn.execute("SELECT status, posted FROM posts WHERE candidate_id=?", (cid,)).fetchone()
+    if row is None or row["status"] not in PLANNED:
+        return False, "approve the post first"
+    e = entry(row["posted"], key) or {}
+    if e.get("state") in ("done", "publishing", "queued"):
+        return False, f"already {e['state']} on {LABELS[key]}"
+    set_entry(conn, cid, key, {"state": "queued", "at": time.time(), "by": by, "attempts": int(e.get("attempts") or 0)})
+    return True, f"queued for {LABELS[key]}; it goes out within a minute or two"
+
+
+def recover_interrupted(conn, key: str) -> None:
+    """A publish cut off by a restart may or may not have reached the platform: never retry it blindly."""
+    for r in conn.execute("SELECT candidate_id, posted FROM posts WHERE posted LIKE '%\"publishing\"%'").fetchall():
+        e = entry(r["posted"], key) or {}
+        if e.get("state") == "publishing":
+            set_entry(conn, r["candidate_id"], key, dict(e, state="failed", attempts=99,
+                                                          error=f"interrupted by a restart; check the {WHERE[key]} "
+                                                                f"before trying again"))
+
+
+def _slot_time(row, tz) -> datetime | None:
+    if not row["plan_day"] or not row["slot"]:
+        return None
+    try:
+        return datetime.strptime(f"{row['plan_day']} {row['slot']}", "%Y-%m-%d %H:%M").replace(tzinfo=tz)
+    except ValueError:
+        return None
+
+
+def due(rows: list[dict], now: datetime, pcfg: dict, last_auto: float, key: str) -> tuple[dict | None, str]:
+    """Next post to publish on one platform: owner requests first, then (auto mode) the earliest
+    planned post whose slot has passed. `rows` are posts rows as dicts with plan_day, slot,
+    status, planned_as (optional) and posted."""
+    queued = [r for r in rows if (entry(r["posted"], key) or {}).get("state") == "queued"]
+    if queued:
+        return min(queued, key=lambda r: (entry(r["posted"], key) or {}).get("at", 0)), "owner"
+    statuses = AUTO_MODES.get(pcfg.get("auto_publish", "off"), ())
+    if not statuses or now.timestamp() - last_auto < float(pcfg["min_gap_min"]) * 60:
+        return None, ""
+    cands = []
+    for r in rows:
+        if planned_as(r) not in statuses:
+            continue
+        e = entry(r["posted"], key) or {}
+        if e.get("state") in ("done", "publishing") or int(e.get("attempts") or 0) >= int(pcfg["max_attempts"]):
+            continue
+        at = _slot_time(r, now.tzinfo)
+        if at is None:
+            continue
+        age_h = (now - at).total_seconds() / 3600
+        if 0 <= age_h <= float(pcfg["max_overdue_h"]):
+            cands.append((at, r))
+    if not cands:
+        return None, ""
+    return min(cands, key=lambda x: x[0])[1], "auto"
+
+
+def pending(cfg, row, now: float | None = None) -> list[str]:
+    """Platforms that would still post this clip: asked for or publishing, or automatic posting
+    with its slot ahead or not too long past and tries left. Clean-up keeps the video until then."""
+    now = now or time.time()
+    out = []
+    tz = ZoneInfo(cfg["run"]["timezone"])
+    for key in PLATFORMS:
+        if not ready(cfg, key):
+            continue
+        pcfg = cfg[key]
+        e = entry(row["posted"], key) or {}
+        if e.get("state") in ("queued", "publishing"):
+            out.append(key)
+            continue
+        if e.get("state") == "done" or planned_as(row) not in AUTO_MODES.get(pcfg.get("auto_publish", "off"), ()):
+            continue
+        if int(e.get("attempts") or 0) >= int(pcfg["max_attempts"]):
+            continue
+        at = _slot_time(row, tz)
+        if at is not None and (now - at.timestamp()) / 3600 <= float(pcfg["max_overdue_h"]):
+            out.append(key)
+    return out
+
+
+def step(conn, cfg, key: str, state: dict, publish_fn) -> bool:
+    """One posts-service tick for one platform: publish at most one due post. `state` keeps the
+    backoff; publish_fn(conn, cfg, cid, by) uploads and raises the platform's error on failure."""
+    from . import facebook, instagram
+
+    pcfg = cfg[key]
+    if not ready(cfg, key):
+        return False
+    rows = [dict(r) for r in conn.execute(
+        f"SELECT candidate_id, status, planned_as, plan_day, slot, posted FROM posts WHERE status IN "
+        f"({','.join('?' * len(PLANNED))})", PLANNED)]
+    now = datetime.now(ZoneInfo(cfg["run"]["timezone"]))
+    last_auto = float(db.meta_get(conn, f"{key}_last_auto", 0) or 0)
+    row, why = due(rows, now, pcfg, last_auto, key)
+    # after a failure, automatic posts pause; a button press by the owner always goes through
+    if row is None or (why == "auto" and time.time() < state.get("backoff_until", 0)):
+        return False
+    by = (entry(row["posted"], key) or {}).get("by", "auto") if why == "owner" else "auto"
+    try:
+        publish_fn(conn, cfg, row["candidate_id"], by)
+        db.meta_set(conn, f"{key}_error", None)
+        if why == "auto":
+            db.meta_set(conn, f"{key}_last_auto", time.time())
+    except (instagram.InstagramError, facebook.FacebookError) as exc:
+        db.meta_set(conn, f"{key}_error", {"t": time.time(), "candidate": row["candidate_id"], "error": str(exc)[:300]})
+        state["backoff_until"] = time.time() + 1800
+        log.warning("%s publish failed for %s: %s", LABELS[key], row["candidate_id"], exc)
+    return True

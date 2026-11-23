@@ -125,7 +125,12 @@ def _ig(cfg, args) -> int:
             token = getpass.getpass("User access token: ").strip()
             info = instagram.login(icfg, app_id, secret, token, args.username)
             print(f"Connected @{info['username']} through the Facebook Page '{info['page_name']}'. "
-                  f"Publishing is {'on' if icfg['enabled'] else 'still off (instagram.enabled = false)'}.")
+                  f"Instagram publishing is {'on' if icfg['enabled'] else 'still off (instagram.enabled = false)'}, "
+                  f"Facebook Reels {'on' if cfg['facebook']['enabled'] else 'still off (facebook.enabled = false)'}.")
+            if info.get("missing"):
+                print("Missing permissions (generate the token again with these ticked): " + ", ".join(info["missing"]))
+            elif info.get("missing") is None:
+                print("Could not check the token's permissions.")
             return 0
         if args.ig_cmd == "logout":
             Path(icfg["token_path"]).unlink(missing_ok=True)
@@ -171,6 +176,47 @@ def _ig(cfg, args) -> int:
     return 2
 
 
+def _fb(cfg, args) -> int:
+    """`clips fb status|publish`: Facebook Reels through the Page of `clips ig login`."""
+    from . import facebook, instagram
+
+    try:
+        client = facebook.Client(cfg)
+        if args.fb_cmd == "status":
+            page = client.page_info()
+            print(f"Page '{page.get('name')}'. Publishing enabled: {cfg['facebook']['enabled']}, "
+                  f"automatic: {cfg['facebook']['auto_publish']}.")
+            return 0
+        if args.fb_cmd == "publish":
+            if not args.candidate:
+                print("usage: clips fb publish <candidate> [--dry-run]", file=sys.stderr)
+                return 2
+            conn = db.connect(cfg["paths"]["state_db"])
+            row = conn.execute("SELECT * FROM posts WHERE candidate_id=?", (args.candidate,)).fetchone()
+            cand = conn.execute("SELECT * FROM candidates WHERE id=?", (args.candidate,)).fetchone()
+            if row is None or cand is None:
+                print("no such post", file=sys.stderr)
+                return 1
+            if args.dry_run:
+                icfg = cfg["instagram"]
+                tmp = Path(icfg["tmp_dir"]) / f"fb-dryrun-{args.candidate}.mp4"
+                try:
+                    instagram.prepare(Path(cand["dir"]) / "portrait.mp4", tmp, int(icfg["audio_kbps"]))
+                    size = tmp.stat().st_size
+                finally:
+                    tmp.unlink(missing_ok=True)
+                print(json.dumps({"page": client.page_info().get("name"),
+                                  "description": instagram.post_text(row, cand["login"], cfg["posts"]),
+                                  "upload_mb": round(size / 2**20, 1), "would_publish": True}, indent=1, ensure_ascii=False))
+                return 0
+            print(facebook.publish_post(conn, cfg, args.candidate, "cli") or "published (link not available)")
+            return 0
+    except (facebook.FacebookError, instagram.InstagramError) as exc:
+        print(f"Facebook: {exc}", file=sys.stderr)
+        return 1
+    return 2
+
+
 def main(argv=None) -> int:
     p = argparse.ArgumentParser(prog="clips")
     p.add_argument("--config")
@@ -209,6 +255,11 @@ def main(argv=None) -> int:
     sp = sub.add_parser("topclips", help="make a few of the day's Twitch top clips into clips (topclips.py)")
     sp.add_argument("--if-due", action="store_true", help="only once a day, after topclips.daily_at (the timer)")
     sp.add_argument("--dry-run", action="store_true", help="show the picks; download and queue nothing")
+    sp = sub.add_parser("scout", help="streamer suggestions: sample who is live, fetch clips, show the list (scout.py)")
+    sp.add_argument("--if-due", action="store_true", help="only what is due (the timer, every 10 minutes)")
+    sp.add_argument("--clips", action="store_true", help="also fetch the Twitch clips now")
+    sp.add_argument("--show", action="store_true", help="only print the current suggestions; fetch nothing")
+    sp.add_argument("--days", type=float, default=7)
     sp = sub.add_parser("layout", help="each streamer's measured webcam; --measure asks for a new measurement")
     sp.add_argument("--measure", metavar="LOGIN")
     sp = sub.add_parser("candidates")
@@ -226,6 +277,10 @@ def main(argv=None) -> int:
     sp.add_argument("candidate", nargs="?")
     sp.add_argument("--dry-run", action="store_true", help="publish: prepare and check everything, post nothing")
     sp.add_argument("--username", default="", help="login: pick the Page linked to this Instagram account")
+    sp = sub.add_parser("fb", help="Facebook Reels publishing (same login as ig): status, publish")
+    sp.add_argument("fb_cmd", choices=("status", "publish"))
+    sp.add_argument("candidate", nargs="?")
+    sp.add_argument("--dry-run", action="store_true", help="publish: prepare and check everything, post nothing")
     args = p.parse_args(argv)
     _setup_logging(args.verbose)
     cfg = config_mod.load(args.config)
@@ -266,6 +321,8 @@ def main(argv=None) -> int:
                                               "gen_s", "error")}, indent=1, ensure_ascii=False))
     elif args.cmd == "ig":
         return _ig(cfg, args)
+    elif args.cmd == "fb":
+        return _fb(cfg, args)
     elif args.cmd == "init-db":
         conn = db.connect(cfg["paths"]["state_db"])
         db.init(conn)
@@ -344,6 +401,25 @@ def main(argv=None) -> int:
         for p in st["picked"]:
             print(f"  #{p['rank']:<4} {p['login']:15} {p['views']:>6} views {p['seconds']:>3}s  {p.get('id') or p.get('error') or '(dry run)'}"
                   f"  {p['title']}")
+    elif args.cmd == "scout":
+        from . import scout
+        from .twitch import Helix, TokenProvider
+        conn = db.connect(cfg["paths"]["state_db"])
+        db.init(conn)
+        if not args.show:
+            helix = Helix(TokenProvider(cfg["twitch"]["client_id"], cfg["paths"]["token_file"], owner=False))
+            st = scout.run(conn, cfg, helix, if_due=args.if_due, clips=True if args.clips else None)
+            if st and not args.if_due:
+                print(json.dumps(st))
+        if args.show or not args.if_due:
+            t = scout.table(conn, cfg, days=args.days)
+            print(f"sampled {t['sampled_h']} h{' (early: scored on clip moments and viewers)' if t['early'] else ''}; "
+                  f"{t['considered']} streamers considered")
+            for s in t["suggestions"][:15]:
+                print(f"  {s['score']:>3}  {s['login']:20} {'; '.join(s['why'])}")
+            print("watched:")
+            for s in t["watched"]:
+                print(f"  {s['score']:>3}  {s['login']:20} {'; '.join(s['why']) or 'not seen live this window'}")
     elif args.cmd == "layout":
         from . import layout
         conn = db.connect(cfg["paths"]["state_db"])

@@ -118,8 +118,9 @@ The font in `assets/fonts` is Montserrat (SIL Open Font License 1.1, licence fil
 
 `clips-posts` drafts the text that goes under each clip on TikTok or Instagram Reels, and
 the review site turns approved drafts into a daily posting plan. TikTok posts are made by
-hand from the plan (copy the text, share or download the video); Instagram Reels can be
-published by the app (see [Instagram publishing](#instagram-publishing)), off by default.
+hand from the plan (copy the text, share or download the video); Instagram and Facebook Reels
+can be published by the app (see [Instagram and Facebook publishing](#instagram-and-facebook-publishing)),
+off by default.
 
 - **Drafts**: for every ready clip from the last `posts.lookback_h` hours (newest first) a
   local model gets the streamer's own words (the burned-in captions), everything else heard,
@@ -211,6 +212,44 @@ How posted clips did, entered on the site, steers what gets clipped (`analytics.
   (against all clips with settled numbers; fewer than 3 clips is too few to tell), the best
   and worst clips, and the list still waiting for numbers. The Queue shows where a streamer's
   clips do best once two platforms have two settled clips each.
+- **Numbers from Meta** (`metastats.py`): once Instagram is connected (`clips ig login`),
+  `clips-posts` reads the numbers of clips on Instagram and Facebook by itself,
+  `analytics.meta_read_days` after posting (1, 3, 7, then weekly to 28 days), one read at a
+  time. Clips the app published are known by id; clips posted there by hand need their link
+  on the post (an Instagram link is matched through the account's recent posts). Each read
+  is a snapshot like typed numbers (`source = api`). "Add how it did" then only lists clips
+  posted by hand elsewhere (TikTok); Results shows which platforms come in by themselves.
+- **Watch time**: where a platform gives the average watch time, how much of the clip
+  viewers watched (as a percentile on that platform) counts `taste.audience_hold_weight`
+  (0.2) of a clip's result, taken out of the views weight. Results shows it as "watched 62%".
+- **Clip traits**: once `analytics.trait_min_clips` (20) clips have settled numbers, a draft's
+  ranking score is multiplied by how clips with its category, length and chat reaction do
+  (typical views of the group against all, to the power 0.25, groups of at least
+  `analytics.trait_min_group` clips, capped at `analytics.trait_max_lift`, +/- 15%). The clip
+  page's "Why this clip" says which traits moved it.
+
+## Find streamers
+
+`clips-scout.timer` (`scout.py`) suggests streamers to watch on the site's **Find streamers**
+page (`/scout`, also from the Streamers page and the More menu). Suggestions only: nothing is
+added without the Add button.
+
+- **Every 10 minutes**: the top `scout.top_n` (300) live English streams of each scouted
+  category (`scout.categories`, default: the main category) and whether a recorder was free
+  (fewer than `capture.max_recordings` busy).
+- **Once a day** after `scout.daily_at`: the past day's Twitch clips of the
+  `scout.clip_candidates` streamers seen longest, plus the watched ones. The first run also
+  takes the category's clips of the past 7 days, so suggestions show on day one.
+- **Score** (0 to 100, against everyone seen with at least `scout.min_hours` hours, watched
+  streamers included): clip moments per hour (several clips of one moment count once, at
+  least `scout.min_clip_views` views), hours streamed, the share of their live time when a
+  recorder was free, and typical viewers (`scout.w_*`). Before a full day is sampled the
+  score uses clip moments and viewers only ("Early look").
+- **Cards**: why in words, the best clip, Live now, Add (the Add drawer, filled in),
+  Twitch, and Not for me (hidden, with undo). "Your streamers" shows the same score for the
+  watch list, with a note when one was quiet this week or many suggestions score higher.
+- About 3 Twitch calls every 10 minutes and about 70 a day. Samples older than
+  `scout.keep_days` (14) are deleted.
 
 ## Review site
 
@@ -290,33 +329,45 @@ from outside. Without a `webui/` folder (a Python-only checkout) `/` shows the c
   `keep_review_set_days`. Webcam measurement frames go after `layout.keep_days`, except
   each streamer's newest. `clips cleanup --dry-run` shows what would go.
 
-## Instagram publishing
+## Instagram and Facebook publishing
 
-`clips-posts` can publish planned posts as Instagram Reels through Meta's official Graph API
-(Instagram API with Facebook Login). The video goes straight from this host to Meta's upload
-endpoint, so nothing on the host needs a public link.
+`clips-posts` can publish planned posts as Instagram Reels and as Facebook Reels on the linked
+Page through Meta's official Graph API (Instagram API with Facebook Login, Reels Publishing
+API). The video goes straight from this host to Meta's upload endpoint, so nothing on the host
+needs a public link. TikTok stays one tap from the Queue: its API only posts publicly for apps
+TikTok approves, and driving its website breaks its terms.
 
 - **Needs**: an Instagram professional (creator or business) account linked to a Facebook
   Page, and a Meta developer app of type Business with the Instagram product. The owner's
   own account works with the app in development mode; no App Review.
 - **Connect**: in the Graph API Explorer, pick the app, add `instagram_basic`,
-  `instagram_content_publish`, `pages_show_list` and `pages_read_engagement`
-  (`business_management` too if the Page is in a business portfolio), generate a user token
+  `instagram_content_publish`, `instagram_manage_insights`, `pages_show_list`,
+  `pages_read_engagement`, `pages_manage_posts`, `pages_manage_engagement` and
+  `read_insights` (`business_management` too if the Page is in a business portfolio), generate a user token
   and allow the Page and the Instagram account. Then run `clips ig login` on the service host
   and paste the app ID, app secret and that token (input is hidden). It swaps them for a
   Page token that does not expire and stores only that and the account IDs in
-  `instagram.token_path` (0600). The app secret is not stored.
-- **Switch on**: `[instagram] enabled = true`. The post page then has "Publish to Instagram
-  now". With `auto_publish = "approved"` (or `"all"`, which includes auto-picks) planned posts
-  go out at their slot, at least `instagram.min_gap_min` apart; posts more than
-  `instagram.max_overdue_h` late are skipped.
+  `instagram.token_path` (0600). The app secret is not stored. It also lists any permission
+  the token is missing. One login serves both platforms; `clips ig status` and
+  `clips fb status` check it.
+- **Switch on**: `[instagram] enabled = true` and `[facebook] enabled = true`. The post page
+  then has "Publish to Instagram now" and "Publish to Facebook now". With
+  `auto_publish = "approved"` (or `"all"`, which includes auto-picks) planned posts go out at
+  their slot, at least `min_gap_min` apart per platform; posts more than `max_overdue_h` late
+  are skipped. Each platform has its own settings (`publish.py` decides what goes out when).
+- **Done and automatic posts**: pressing Done (posted on TikTok) before the slot does not stop
+  them: `posts.planned_as` remembers whether the post was approved or auto-picked, and
+  clean-up keeps the video until every automatic post is out (or too late, or out of tries).
+- **Facebook per post**: the same Reels copy as Instagram; `video_reels` start, upload,
+  finish with the caption as description, then status is polled and the link stored. Meta
+  allows 30 API Reels per Page per day.
 - **Per post**: the clip is re-muxed (video copied, AAC audio at `instagram.audio_kbps`, index
   first, no edit list), a REELS container is created with the saved caption and hashtags and
   the chat peak as the cover frame, the file is uploaded, processing is polled, then the
   reel is published and its link stored with the post.
 - **Failures** are shown on the post and the Posts page; automatic tries stop after
-  `instagram.max_attempts`. A publish interrupted by a restart is never retried blindly, since
-  it may have gone out.
+  `max_attempts`. A publish interrupted by a restart, or one that failed after Meta accepted
+  the video, is never retried by itself, since it may have gone out.
 - **Limits**: Instagram allows a set number of API posts per 24 hours (checked before each
   post); captions up to 2,200 characters and 30 hashtags.
 
@@ -381,7 +432,7 @@ endpoint, so nothing on the host needs a public link.
   `/var/lib/clips/secrets/twitch_token.json` (0600, clips) and the review password is
   `/etc/clips/secrets/web_password` (0640, root:clips).
 - The Twitch token only has `user:read:chat`; the app never posts to Twitch.
-- Instagram publishing is off unless `instagram.enabled` is set; the Page token is
+- Instagram and Facebook publishing are off unless `instagram.enabled` / `facebook.enabled` are set; the Page token is
   `/var/lib/clips/secrets/instagram.json` (0600, clips) and is scrubbed from errors and logs.
   Remove it with `clips ig logout`, or revoke it by removing the app in the Facebook settings.
 - Clips contain other people's streams. Get permission before reposting anything.
@@ -394,7 +445,7 @@ endpoint, so nothing on the host needs a public link.
 | Services | `systemctl status 'clips-*'` |
 | Logs | `journalctl -u clips-monitor -u clips-chat -u clips-worker -f`, recorder: `journalctl -u clips-record@<login>` |
 | Stop everything | `systemctl stop 'clips-*'` |
-| Start everything | `systemctl start clips-monitor clips-chat clips-worker clips-web 'clips-record@*' clips-report.timer clips-retention.timer clips-backup-state.timer clips-topclips.timer` |
+| Start everything | `systemctl start clips-monitor clips-chat clips-worker clips-web 'clips-record@*' clips-report.timer clips-retention.timer clips-backup-state.timer clips-topclips.timer clips-scout.timer` |
 | Twitch login | `clips auth login` (device code), `clips auth status` |
 | Measured run | `clips run start --days 7`, `clips run status` |
 | Reports | `clips report` (files in `/var/lib/clips/reports/<run>/`); any window: `clips report --last-hours 6` |
@@ -404,6 +455,8 @@ endpoint, so nothing on the host needs a public link.
 | Draft a post now | `clips post-draft <candidate-id> [--note "funnier"]` (starts and stops the model) |
 | Post desk logs | `journalctl -u clips-posts -f`; model server output in `/var/log/clips/llm.log` |
 | Instagram | `clips ig login`, `clips ig status`, `clips ig publish <candidate-id> --dry-run` (checks everything, posts nothing), `clips ig publish <candidate-id>`, `clips ig logout` |
+| Facebook Reels | `clips fb status`, `clips fb publish <candidate-id> --dry-run` (checks everything, posts nothing), `clips fb publish <candidate-id>` (same login as Instagram) |
+| Find streamers | `clips scout --show` (suggestions now), `clips scout --clips` (also fetch the day's Twitch clips now); timer: `systemctl list-timers clips-scout.timer` |
 | Detector replay | `clips replay-detect /srv/clips-media/chat/<login>/<stream>.jsonl --set detect.trigger_ratio=2.5` |
 | Retention | `clips retention --dry-run` |
 | Clip clean-up | `clips cleanup --dry-run` (also runs with retention) |
@@ -437,7 +490,7 @@ capturing keep running until `deploy/deploy.sh --restart-recorders`. Roll back w
 
 ## Tests
 
-- `python -m unittest tests.test_core tests.test_captions tests.test_posts tests.test_instagram tests.test_desk`:
+- `python -m unittest discover -s tests` (or single modules such as `tests.test_instagram`):
   detector, eligibility, admission, gaps, captions, caption styles, the speaker decision
   rules, chat resume, queue fairness, the post desk (caption clean-up, hashtags, score,
   auto-pick, slots, review-site actions), Instagram publishing against a fake Graph API
@@ -445,6 +498,10 @@ capturing keep running until `deploy/deploy.sh --restart-recorders`. Roll back w
   the owner controls (favorite, swap, skip and never through the monitor's admission step,
   ratings and tags, taste weights and ranking, clean-up policy and file deletion, Done,
   remembered filters). Tests that need the runtime packages skip without them.
+  `tests.test_facebook` covers Facebook Reels and the shared posting rules (Done before the
+  slot, keeping the video), `tests.test_metastats` the Meta numbers (schedule, link matching,
+  failures), `tests.test_analytics` results, watch time and clip traits, and
+  `tests.test_scout` the streamer suggestions.
   `tests.test_api` covers the review site's API and the `/classic` pages.
 - `pnpm --dir web test` and `pnpm --dir web typecheck`: the app's text and filter helpers,
   and its types.

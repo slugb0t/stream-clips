@@ -164,9 +164,13 @@ def channel_budget(base: int, factor: float) -> int:
 def rescore(conn, cfg, login: str | None = None) -> int:
     """Recompute stored scores (model rating, chat spike, review verdict, taste) for a streamer's
     open posts after a decision changed the taste. Returns rows updated."""
+    from . import analytics
+
     tab = table(conn, cfg)
+    traits = analytics.traits(conn, cfg)
     verdicts = posts.latest_verdicts(conn)
-    sql = ("SELECT p.candidate_id, p.login, p.llm_score, c.peak_ratio, c.source FROM posts p "
+    sql = ("SELECT p.candidate_id, p.login, p.llm_score, c.peak_ratio, c.source, c.game_id, c.refined_start, "
+           "c.refined_end, c.clamp_start, c.clamp_end FROM posts p "
            "JOIN candidates c ON c.id=p.candidate_id "
            "WHERE p.llm_score IS NOT NULL AND p.status IN ('draft','approved','auto_picked')")
     args: tuple = ()
@@ -176,7 +180,7 @@ def rescore(conn, cfg, login: str | None = None) -> int:
     n = 0
     for r in conn.execute(sql, args).fetchall():
         s = posts.score(r["llm_score"], posts.score_ratio(r, cfg), verdicts.get(r["candidate_id"]),
-                        tab.get(r["login"], {}).get("bonus", 0.0))
+                        tab.get(r["login"], {}).get("bonus", 0.0), analytics.trait_effect(conn, cfg, traits, r)[0])
         conn.execute("UPDATE posts SET score=? WHERE candidate_id=?", (s, r["candidate_id"]))
         n += 1
     posts.refresh_shortlist(conn, cfg)  # new scores can change which clips make the day's best

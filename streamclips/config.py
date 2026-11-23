@@ -201,6 +201,7 @@ DEFAULTS: dict[str, Any] = {
         "audience_min_clips": 10,
         "audience_min_age_h": 48,  # numbers count once read this long after posting (views keep growing)
         "audience_views_weight": 0.7,  # a clip's result: views percentile * this + engagement percentile * the rest
+        "audience_hold_weight": 0.2,  # where the platform gives average watch time: share of the clip watched, out of views
         "audience_window_days": 60,  # clips compared against each other
     },
     # Entering how posted clips did (analytics.py, Results page). Scoring settings are in [taste].
@@ -208,6 +209,35 @@ DEFAULTS: dict[str, Any] = {
         "due_after_h": 72,  # posted clips ask for their numbers after this
         "due_window_days": 30,  # and stop asking after this
         "max_upload_mb": 6,  # screenshot upload limit
+        # Clip traits known before review (category, length, chat reaction) that do well with viewers rank
+        # drafts up a little: once trait_min_clips clips have counted numbers, for groups of trait_min_group.
+        "trait_min_clips": 20,
+        "trait_min_group": 5,
+        "trait_max_lift": 0.15,  # at most +/- 15% on the ranking score
+        # Numbers of posts on Instagram and Facebook are read from Meta by the app (metastats.py), this
+        # many days after posting.
+        "meta_read_days": [1, 3, 7, 14, 21, 28],
+        "meta_check_min": 10,  # how often the posts service looks for numbers due
+    },
+    "scout": {  # streamer suggestions from Twitch (scout.py, Find streamers page); changes nothing by itself
+        "enabled": True,
+        "categories": [],  # Twitch category ids to scout; empty: the default category (GTA VI)
+        "languages": ["en"],  # stream languages suggested (captions are English)
+        "sample_every_min": 10,  # clips-scout.timer runs every 10 minutes
+        "top_n": 300,  # most watched live streams written down per sample
+        "daily_at": "07:30",  # local time: the daily Twitch clips fetch
+        "clip_candidates": 60,  # streamers whose clips are fetched daily (most hours seen), plus the watched ones
+        "clip_fetch_max": 300,  # clips per streamer per day
+        "sweep_days": 7,  # first run: Twitch's top clips of the category over this many days, for a quick start
+        "sweep_max": 1000,
+        "min_clip_views": 50,  # a clip moment counts with at least this many views
+        "min_hours": 3,  # suggested only with this many hours seen in the window (less while sampling is young)
+        "keep_days": 14,
+        "show": 30,  # suggestions listed
+        "w_moments": 0.35,  # score: clip moments per hour (how clippable)
+        "w_hours": 0.25,  # hours streamed in the category
+        "w_free": 0.2,  # streams while a recorder is free
+        "w_viewers": 0.2,  # typical viewers (log scale)
     },
     "topclips": {  # Twitch's own popular clips of the watched streamers, a few a day (topclips.py)
         "enabled": True,
@@ -345,6 +375,22 @@ DEFAULTS: dict[str, Any] = {
         "upload_timeout_s": 900,
         "token_path": "/var/lib/clips/secrets/instagram.json",
         "tmp_dir": "/var/cache/clips/tmp",
+    },
+    # Facebook Reels on the Page linked to Instagram (facebook.py), with the same login (clips ig login).
+    # The video copy, its temp folder and the token come from [instagram].
+    "facebook": {
+        "enabled": False,
+        "auto_publish": "off",  # as instagram.auto_publish: "off", "approved" or "all"
+        "min_gap_min": 120,
+        "max_overdue_h": 72,
+        "max_attempts": 3,
+        "api_version": "v27.0",
+        "graph": "https://graph.facebook.com",
+        "rupload": "https://rupload.facebook.com/video-upload",
+        "poll_s": 15,
+        "process_timeout_s": 900,
+        "request_timeout_s": 60,
+        "upload_timeout_s": 900,
     },
     "channels": [],
 }

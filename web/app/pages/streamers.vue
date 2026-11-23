@@ -117,6 +117,7 @@ function tone(s: Streamer) {
     <PageHeader title="Streamers" :subtitle="data ? `${data.used} of ${data.slots} recording slots in use` : ''">
       <template #right>
         <UButton icon="i-lucide-refresh-cw" color="neutral" variant="ghost" square :loading="status === 'pending'" aria-label="Refresh" @click="refresh()" />
+        <UButton icon="i-lucide-telescope" label="Find" color="neutral" variant="outline" to="/scout" />
         <UButton v-if="data" icon="i-lucide-plus" label="Add" @click="adding = true" />
       </template>
     </PageHeader>

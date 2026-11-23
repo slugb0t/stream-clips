@@ -113,10 +113,14 @@ port = 8090
 # score_bonus = 4.0
 # audience_min_clips = 10  # posted clips with settled numbers before results steer too
 # audience_share = 0.5  # how much viewers' results count against your own decisions
+# audience_hold_weight = 0.2  # share of the clip watched (where given), taken out of the views weight
 
 [analytics]
 # due_after_h = 72  # posted clips ask for their numbers after this
 # max_upload_mb = 6  # screenshot upload limit
+# trait_min_clips = 20  # clips with settled numbers before clip traits move the ranking
+# trait_max_lift = 0.15  # at most +/- 15%
+# meta_read_days = [1, 3, 7, 14, 21, 28]  # Instagram and Facebook numbers read from Meta; [] turns it off
 
 [topclips]
 # Once a day: 5 random picks from ranks 50 to 100 of the watched streamers' GTA VI Twitch clips
@@ -142,6 +146,19 @@ port = 8090
 # enabled = false  # true after `clips ig login`
 # auto_publish = "off"  # "approved", or "all" to include auto-picks
 # min_gap_min = 120
+
+[facebook]
+# Facebook Reels on the Page linked to the Instagram account (same `clips ig login`).
+# enabled = false
+# auto_publish = "off"
+# min_gap_min = 120
+
+[scout]
+# Find streamers (clips-scout.timer): live samples every 10 minutes, Twitch clips once a day.
+# categories = []  # Twitch category ids; empty: the main category
+# languages = ["en"]
+# daily_at = "07:30"
+# min_hours = 3  # hours seen before a streamer gets the full score
 
 # The first watch list, in priority order: imported into the database on the first start only.
 # After that, add and remove streamers (and pick their categories) on the review site's

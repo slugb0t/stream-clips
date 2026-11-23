@@ -3,7 +3,7 @@
 export interface Tag { key: string, label: string }
 export interface Review { t: number, verdict: string, label: string, badge: string, tags: string[], text: string, page: string }
 export interface ChatLine { t: number, time: string, name: string, text: string }
-export interface Platform { key: string, label: string, state: string | null, url: string, auto: boolean, at: number | null, error: string }
+export interface Platform { key: string, label: string, state: string | null, url: string, auto: boolean, at: number | null, error: string, publish_action: string | null }
 export interface TwitchClip { title?: string, views?: number, url?: string, rank?: number, clipped_by?: string }
 
 export interface PostItem {
@@ -125,7 +125,7 @@ export interface ClipResults {
 }
 export interface ResultTile { key: string, label: string, clips: number, views: number, median_views: number, engagement: number, best: number, compared: number }
 export interface ResultGroup { name: string, clips: number, median_views: number, lift: number | null, score: number, enough: boolean }
-export interface ResultPlatform { key: string, label: string, views: number | null, likes: number | null, comments: number | null, shares: number | null, reposts: number | null, saves: number | null, engagement: number, age_h: number, counted: boolean }
+export interface ResultPlatform { key: string, label: string, views: number | null, likes: number | null, comments: number | null, shares: number | null, reposts: number | null, saves: number | null, engagement: number, age_h: number, counted: boolean, hold: number | null, auto: boolean }
 export interface ResultClip { id: string, login: string, caption: string, posted_at: number | null, duration: number, category: string, score: number | null, views: number, best: string, platforms: ResultPlatform[], thumb: string | null }
 export interface DueClip { id: string, login: string, posted_at: number, platforms: string[], early: boolean, thumb: string | null }
 export interface Results {
@@ -141,6 +141,7 @@ export interface Results {
   bottom: ResultClip[]
   recent: ResultClip[]
   due: DueClip[]
+  auto_platforms: string[]
   steering: { active: boolean, counted: number, min: number, min_age_h: number }
 }
 
@@ -192,6 +193,7 @@ export interface Queue {
   max_per_day: number
   slots: string[]
   autopick_at: string
+  auto_on: string[]
 }
 
 export interface Streamer {
@@ -356,4 +358,46 @@ export interface RemovalPreview {
   posted: number
   rendering: number
   gb: number
+}
+
+/** One streamer on the Find streamers page (scout.py), suggested or watched. */
+export interface ScoutCard {
+  login: string
+  name: string
+  image: string
+  type: string
+  score: number
+  hours: number
+  days: number
+  viewers: number
+  moments: number
+  moments_per_h: number | null
+  top_clip: { id: string, views: number, title: string } | null
+  free_share: number | null
+  live: { viewers: number, title: string } | null
+  last_seen: number | null
+  removed_before: boolean
+  why: string[]
+  quiet?: boolean
+  beaten_by?: number
+}
+
+export interface Scout {
+  days: number
+  label: string
+  early: boolean
+  sampled_h: number
+  min_hours: number
+  sampling_since: number | null
+  updated_at: number | null
+  clips_at: number | null
+  error: { t: number, error: string } | null
+  slots: number
+  considered: number
+  suggestions: ScoutCard[]
+  watched: ScoutCard[]
+  hidden: { login: string, name: string, at: number }[]
+  default_category: Category | null
+  categories: Category[]
+  full: boolean
 }

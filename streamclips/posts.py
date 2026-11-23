@@ -101,9 +101,10 @@ def score_ratio(cand, cfg) -> float | None:
 
 
 def score(llm_score: float | None, peak_ratio: float | None, verdict: str | None = None,
-          taste_bonus: float = 0.0) -> float:
+          taste_bonus: float = 0.0, trait_mult: float = 1.0) -> float:
     """0-10ish ranking: mostly the model's rating, partly how hard chat reacted (x2 -> 2.5,
-    x4 -> 5, x16 -> 10), plus a bonus when the clip was accepted in review, plus the streamer's
+    x4 -> 5, x16 -> 10), plus a bonus when the clip was accepted in review, times how clips with
+    its traits do with viewers (analytics.trait_effect, at most +/- 15%), plus the streamer's
     taste bonus (taste.py: positive when the owner approves this streamer's clips more)."""
     chat = max(0.0, min(10.0, 2.5 * math.log2(max(peak_ratio or 1.0, 1.0))))
     s = 0.65 * float(llm_score or 0) + 0.35 * chat
@@ -111,6 +112,8 @@ def score(llm_score: float | None, peak_ratio: float | None, verdict: str | None
         s += 1.5
     elif verdict == "reject":
         s -= 3.0
+    if s > 0:
+        s *= trait_mult
     return round(s + taste_bonus, 2)
 
 
@@ -354,15 +357,18 @@ class PostService:
         self.backoff_until = 0.0
 
     def run(self) -> None:
-        from . import instagram  # imports this module; loaded lazily to avoid a cycle
+        from . import facebook, instagram, metastats, publish  # they import this module; loaded lazily (cycle)
 
         db.event(self.conn, "service_start", detail="posts")
         self.conn.execute("UPDATE posts SET status='regen' WHERE status='drafting'")
-        instagram.recover_interrupted(self.conn)
+        for key in publish.PLATFORMS:
+            publish.recover_interrupted(self.conn, key)
         analytics.recover_reads(self.conn)
         ig_state: dict = {}
+        fb_state: dict = {}
         layout_state: dict = {}
         read_state: dict = {}
+        meta_state: dict = {}
         while True:
             busy = False
             try:  # screenshots of a post's numbers first: the owner is waiting on the page
@@ -377,11 +383,17 @@ class PostService:
             except Exception:  # noqa: BLE001
                 log.exception("layout step failed")
                 layout_state["backoff_until"] = time.time() + 300
-            try:  # publishing first: it is tied to a time slot, drafting is not
-                busy = instagram.publish_step(self.conn, self.cfg, ig_state)
+            for name, publisher, st in (("instagram", instagram, ig_state), ("facebook", facebook, fb_state)):
+                try:  # publishing before drafting: it is tied to a time slot, drafting is not
+                    busy = publisher.publish_step(self.conn, self.cfg, st) or busy
+                except Exception:  # noqa: BLE001
+                    log.exception("%s step failed", name)
+                    st["backoff_until"] = time.time() + 1800
+            try:  # Instagram and Facebook numbers, one read at a time (quick; not counted as busy)
+                metastats.step(self.conn, self.cfg, meta_state)
             except Exception:  # noqa: BLE001
-                log.exception("instagram step failed")
-                ig_state["backoff_until"] = time.time() + 1800
+                log.exception("meta numbers step failed")
+                meta_state["next_check"] = time.time() + 1800
             try:
                 if self.pcfg["enabled"]:
                     busy = self.draft_next() or busy
@@ -498,7 +510,8 @@ class PostService:
                   updated_at=time.time(), options=json.dumps(options, ensure_ascii=False),
                   caption=options[0] if options else "", hashtags=json.dumps(tags), llm_score=rating, llm_reason=reason,
                   score=score(rating, score_ratio(cand, self.cfg), verdict,
-                              taste.table(self.conn, self.cfg).get(cand["login"], {}).get("bonus", 0.0)),
+                              taste.table(self.conn, self.cfg).get(cand["login"], {}).get("bonus", 0.0),
+                              analytics.trait_effect(self.conn, self.cfg, analytics.traits(self.conn, self.cfg), cand)[0]),
                   model=self.cfg["llm"].get("model_name", ""),
                   prompt_version=PROMPT_VERSION, gen_s=round(time.time() - t0, 2),
                   error=None if options else "model returned no usable caption")

@@ -8,7 +8,7 @@ import sqlite3
 import time
 from pathlib import Path
 
-SCHEMA_VERSION = 8
+SCHEMA_VERSION = 9
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT, updated_at REAL);
@@ -208,6 +208,26 @@ CREATE TABLE IF NOT EXISTS stat_reads (
   created_at REAL, started_at REAL, done_at REAL, result TEXT, error TEXT
 );
 CREATE INDEX IF NOT EXISTS stat_reads_status ON stat_reads(status, created_at);
+
+-- Streamer suggestions (scout.py). Every few minutes the most watched live streams of the scouted
+-- categories are written down (one row per stream), with how many recorders were busy then.
+CREATE TABLE IF NOT EXISTS scout_samples (
+  t REAL, login TEXT, user_id TEXT, name TEXT, game_id TEXT, viewers INTEGER, title TEXT, started_at REAL,
+  watched INTEGER
+);
+CREATE INDEX IF NOT EXISTS scout_samples_t ON scout_samples(t);
+CREATE INDEX IF NOT EXISTS scout_samples_login ON scout_samples(login, t);
+CREATE TABLE IF NOT EXISTS scout_runs (t REAL PRIMARY KEY, ok INTEGER, n INTEGER, recording INTEGER, slots INTEGER,
+                                       interval_s REAL, err TEXT);
+-- Twitch clips of scouted streamers in the scouted categories (once a day), to count clip moments.
+CREATE TABLE IF NOT EXISTS scout_clips (
+  id TEXT PRIMARY KEY, login TEXT, game_id TEXT, created_at REAL, views INTEGER, duration REAL,
+  video_id TEXT, vod_offset REAL, language TEXT, title TEXT, fetched_at REAL
+);
+CREATE INDEX IF NOT EXISTS scout_clips_login ON scout_clips(login, created_at);
+CREATE TABLE IF NOT EXISTS scout_users (login TEXT PRIMARY KEY, user_id TEXT, name TEXT, image TEXT, type TEXT,
+                                        fetched_at REAL);
+CREATE TABLE IF NOT EXISTS scout_hidden (login TEXT PRIMARY KEY, at REAL, by TEXT);
 """
 
 # Columns added after the first release: (table, column, type). Added in place, never dropped.
@@ -224,6 +244,7 @@ COLUMNS = (
     ("channels", "added_by", "TEXT"),
     ("channels", "removed_at", "REAL"),  # taken off the watch list; their content is purged by the monitor
     ("channels", "purged_at", "REAL"),  # when that purge finished
+    ("posts", "planned_as", "TEXT"),  # approved or auto_picked before it became posted (publish.py: automatic posting)
 )
 
 

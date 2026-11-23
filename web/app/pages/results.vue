@@ -29,7 +29,7 @@ function lift(r: ResultGroup) {
   return r.lift === null ? '' : `${r.lift.toFixed(1)}x typical`
 }
 function platformsLine(c: ResultClip) {
-  return c.platforms.map(p => `${p.label} ${compact(p.views)}`).join(' · ')
+  return c.platforms.map(p => `${p.label} ${compact(p.views)}${p.hold !== null ? `, watched ${p.hold}%` : ''}`).join(' · ')
 }
 const label = (key: string) => data.value?.platforms.find(p => p.key === key)?.label ?? key
 const empty = computed(() => !!data.value && !data.value.clips)
@@ -71,6 +71,9 @@ const empty = computed(() => !!data.value && !data.value.clips)
           <SectionTitle title="Add how it did" icon="i-lucide-bell">
             <UBadge :label="String(data.due.length)" color="primary" variant="subtle" />
           </SectionTitle>
+          <p v-if="data.auto_platforms.length" class="text-xs text-muted">
+            {{ data.auto_platforms.map(label).join(' and ') }} numbers come in from Meta by themselves; only clips posted elsewhere by hand are listed.
+          </p>
           <div class="divide-y divide-default overflow-hidden rounded-xl border border-default">
             <NuxtLink
               v-for="d in data.due"
@@ -82,7 +85,7 @@ const empty = computed(() => !!data.value && !data.value.clips)
               <div class="min-w-0 flex-1">
                 <p class="truncate font-medium">{{ d.login }}</p>
                 <p class="truncate text-xs text-muted">
-                  Posted {{ ago(d.posted_at) }}<span v-if="d.platforms.length"> on {{ d.platforms.map(label).join(', ') }}</span>
+                  Posted {{ ago(d.posted_at) }}<span v-if="d.platforms.length"> · needs {{ d.platforms.map(label).join(', ') }} numbers</span>
                   <span v-if="d.early"> · only early numbers so far</span>
                 </p>
               </div>

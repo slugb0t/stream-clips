@@ -1,0 +1,20 @@
+[Unit]
+Description=Clips: streamer suggestions (who is live in the scouted categories every 10 minutes, their Twitch clips once a day)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=clips
+Group=clips
+EnvironmentFile=/etc/clips/clips.env
+Environment=HOME=/var/lib/clips
+WorkingDirectory=/var/lib/clips
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ReadWritePaths=/var/lib/clips /var/log/clips
+ProtectHome=yes
+ExecStart=/var/cache/clips/venv/bin/python -m streamclips.cli scout --if-due
+TimeoutStartSec=15min
+Nice=15

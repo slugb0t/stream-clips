@@ -261,6 +261,23 @@ class ApiTest(unittest.TestCase):
         self.assertEqual(self.get("/api/results", days="7", platform="instagram")[1]["platform"], "instagram")
         self.assertIn("stats_due", self.get("/api/today")[1])
 
+    def test_find_streamers_page_and_hiding(self):
+        now = time.time()
+        self.conn.execute("INSERT INTO scout_runs(t, ok, n, recording, slots, interval_s) VALUES(?,1,2,0,3,600)", (now - 60,))
+        for login, v in (("alpha", 900), ("kai", 4000)):
+            self.conn.execute("INSERT INTO scout_samples(t, login, user_id, name, game_id, viewers, watched) "
+                              "VALUES(?,?,?,?,'g',?,?)", (now - 60, login, "id-" + login, login.title(), v, int(login == "kai")))
+        st, out = self.get("/api/scout", days="3")
+        self.assertEqual(st, 200)
+        self.assertEqual(([s["login"] for s in out["suggestions"]], [w["login"] for w in out["watched"]], out["days"]),
+                         (["alpha"], ["kai"], 3.0))
+        self.assertTrue(out["early"] and not out["full"])
+        self.assertEqual(out["suggestions"][0]["live"]["viewers"], 900)
+        self.assertEqual(self.post("/api/scout", {"action": "hide", "login": "alpha"})[0], 200)
+        self.assertEqual(self.get("/api/scout")[1]["suggestions"], [])
+        self.assertEqual(self.post("/api/scout", {"action": "unhide", "login": "alpha"})[0], 200)
+        self.assertEqual(self.post("/api/scout", {"action": "nope"})[0], 400)
+
     def test_post_bodies_are_capped(self):
         import http.client
         import threading

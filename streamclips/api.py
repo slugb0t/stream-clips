@@ -15,7 +15,8 @@ import urllib.parse
 from datetime import datetime
 from pathlib import Path
 
-from . import analytics, control, db, eligibility, instagram, layout, postdesk, posts, streamerdesk, taste, topclips, watch
+from . import (analytics, control, db, eligibility, instagram, layout, postdesk, posts, publish, scout, streamerdesk, taste,
+               topclips, watch)
 
 SOURCE = "dorian"  # who acts through the app: the owner, as the classic forms record it
 LIST_KEYS = postdesk.FILTER_KEYS  # status, channel, sort
@@ -63,9 +64,14 @@ def _warnings(conn) -> list[dict]:
     err = db.meta_get(conn, "posts_llm_error")
     if isinstance(err, dict):
         out.append({"kind": "caption_model", "title": "Caption model", "text": err.get("error", "")})
-    ig = db.meta_get(conn, "instagram_error")
-    if isinstance(ig, dict):
-        out.append({"kind": "instagram", "title": "Instagram", "text": ig.get("error", ""), "clip": ig.get("candidate")})
+    for key in publish.PLATFORMS:
+        e = db.meta_get(conn, f"{key}_error")
+        if isinstance(e, dict):
+            out.append({"kind": key, "title": publish.LABELS[key], "text": e.get("error", ""), "clip": e.get("candidate")})
+    e = db.meta_get(conn, "meta_stats_error")
+    if isinstance(e, dict):
+        out.append({"kind": "meta_stats", "title": f"{publish.LABELS.get(e.get('platform'), 'Meta')} numbers",
+                    "text": e.get("error", ""), "clip": e.get("candidate")})
     return out
 
 
@@ -97,14 +103,20 @@ def posts_list(app, q: dict) -> dict:
             "filters": {"status": _q(q, "status", "review"), "channel": _q(q, "channel"), "sort": _q(q, "sort", "score")}}
 
 
+PUBLISH_ACTION = {"instagram": "ig_publish", "facebook": "fb_publish"}
+
+
 def _posting(app, p) -> list[dict]:
-    """Per platform: posted (by hand or automatically), publishing, failed, or not yet."""
+    """Per platform: posted (by hand or automatically), publishing, failed, or not yet; and whether
+    the app can publish it there (Instagram, Facebook)."""
     out = []
     for k, label in postdesk.platforms(app.cfg):
-        e = instagram.ig_entry(p["posted"]) if k == "instagram" else _jl(p["posted"], {}).get(k)
-        state = (e or {}).get("state", "done") if e else None
+        e = publish.entry(p["posted"], k)
+        state = e.get("state", "done") if e else None
+        can = k in PUBLISH_ACTION and publish.ready(app.cfg, k)
         out.append({"key": k, "label": label, "state": state, "url": (e or {}).get("url") or "",
-                    "auto": (e or {}).get("by") == "auto", "at": (e or {}).get("at"), "error": (e or {}).get("error", "")})
+                    "auto": (e or {}).get("by") == "auto", "at": (e or {}).get("at"), "error": (e or {}).get("error", ""),
+                    "publish_action": PUBLISH_ACTION[k] if can else None})
     return out
 
 
@@ -198,6 +210,30 @@ def stats_read(app, cid: str, body: dict) -> tuple[int, dict]:
     return (200 if ok else 400), {"ok": ok, "message": msg, "id": rid}
 
 
+def scout_page(app, q: dict) -> dict:
+    """Find streamers: suggestions from Twitch, the watched streamers on the same scale."""
+    days_q = _q(q, "days", "7")
+    days = float(days_q) if days_q in ("3", "7", "14") else 7.0
+    conn = app.conn()
+    out = scout.table(conn, app.cfg, days)
+    # for the Add drawer: the default category, the categories in use, whether the list is full
+    out["default_category"] = watch.default_category(conn)
+    out["categories"] = [{"id": c["id"], "name": c["name"]} for c in watch.all_categories(conn)]
+    out["full"] = conn.execute("SELECT COUNT(*) FROM channels WHERE enabled=1").fetchone()[0] >= watch.MAX_STREAMERS
+    return out
+
+
+def scout_action(app, body: dict) -> tuple[int, dict]:
+    action, login = str(body.get("action") or ""), str(body.get("login") or "")[:40]
+    if action == "hide":
+        ok, msg = scout.hide(app.conn(), login, str(body.get("source") or SOURCE)[:40])
+    elif action == "unhide":
+        ok, msg = scout.unhide(app.conn(), login)
+    else:
+        ok, msg = False, "unknown action"
+    return (200 if ok else 400), {"ok": ok, "message": msg}
+
+
 def results(app, q: dict) -> dict:
     """The Results page: how posted clips did, per platform and by kind of clip."""
     days_q = _q(q, "days", "30")
@@ -277,6 +313,7 @@ def queue(app) -> dict:
         "WHERE p.status IN ('approved','auto_picked','posted') AND c.purged_at IS NULL ORDER BY p.plan_day, p.slot").fetchall()
     days: dict[str, list] = {}
     best = analytics.best_on(conn, app.cfg)
+    auto_on = [k for k in publish.PLATFORMS if app.cfg[k].get("auto_publish", "off") != "off" and publish.ready(app.cfg, k)]
     for r in rows:
         posted = _jl(r["posted"], {})
         if "done" in posted:
@@ -284,10 +321,12 @@ def queue(app) -> dict:
         f = postdesk._files(app, {"dir": r["dir"], "login": r["c_login"], "id": r["cid"]})
         states = []
         for k, lbl in postdesk.platforms(app.cfg):
-            e = instagram.ig_entry(r["posted"]) if k == "instagram" else posted.get(k)
+            e = publish.entry(r["posted"], k)
             if e:
                 s = e.get("state", "done")
                 states.append(f"{lbl} {'posted' if s == 'done' else s}")
+            elif k in auto_on and k in publish.pending(app.cfg, r):
+                states.append(f"{lbl} automatic")
         day = r["plan_day"] or "unplanned"
         days.setdefault(day, []).append({
             "id": r["cid"], "login": r["c_login"], "slot": r["slot"] or "", "status": r["status"],
@@ -300,7 +339,8 @@ def queue(app) -> dict:
                           (time.time() - 7 * 86400,)).fetchone()[0]
     return {"days": [{"day": d, "label": "Today" if d == today_s else d, "items": days[d]} for d in sorted(days)],
             "done_7d": n_done, "min_per_day": int(pc["min_per_day"]), "max_per_day": int(pc["max_per_day"]),
-            "slots": list(pc["slots"]), "autopick_at": pc["autopick_at"]}
+            "slots": list(pc["slots"]), "autopick_at": pc["autopick_at"],
+            "auto_on": [publish.LABELS[k] for k in auto_on]}
 
 
 def queue_done(app, body: dict) -> tuple[int, dict]:
@@ -675,6 +715,8 @@ def route(app, method: str, path: str, q: dict, body: dict | None = None) -> tup
             return 200, reports(app)
         if head == "results" and not rest:
             return 200, results(app, q)
+        if head == "scout" and not rest:
+            return 200, scout_page(app, q)
     elif method == "POST":
         if head == "posts" and len(rest) == 1:
             return post_action(app, rest[0], body)
@@ -686,6 +728,8 @@ def route(app, method: str, path: str, q: dict, body: dict | None = None) -> tup
             return queue_done(app, body)
         if head == "streamers" and not rest:
             return streamer_action(app, body)
+        if head == "scout" and not rest:
+            return scout_action(app, body)
         if head == "categories" and len(rest) == 1:
             return category_edit(app, rest[0], body)
         if head == "candidates" and len(rest) == 2 and rest[1] == "review":

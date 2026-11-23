@@ -9,9 +9,8 @@ The stored credential is a Facebook Page access token (from `clips ig login`). P
 made from a long-lived user token do not expire; they stop working if the Page, the app or
 the permissions are removed. The token is never printed or logged.
 
-Per-post state lives in posts.posted["instagram"]:
-  {"state": "queued" | "publishing" | "done" | "failed", "at", "by", "url", "id", "error", "attempts"}
-Entries without "state" are manual "Posted on Instagram" marks and count as done.
+Per-post state lives in posts.posted["instagram"]; when what goes out is shared with Facebook
+(publish.py). The same Page token publishes Facebook Reels (facebook.py) and reads the numbers.
 """
 
 from __future__ import annotations
@@ -24,14 +23,16 @@ import tempfile
 import time
 from datetime import datetime
 from pathlib import Path
-from zoneinfo import ZoneInfo
 
-from . import db, posts
+from . import db, posts, publish
 
 log = logging.getLogger("clips.instagram")
 
-AUTO_MODES = {"off": (), "approved": ("approved",), "all": ("approved", "auto_picked")}
+AUTO_MODES = publish.AUTO_MODES
 CAPTION_MAX, HASHTAG_MAX = 2200, 30
+# The token's permissions: publishing (Instagram, Facebook Reels) and reading the numbers back.
+PERMISSIONS = ("instagram_basic", "instagram_content_publish", "instagram_manage_insights", "pages_show_list",
+               "pages_read_engagement", "pages_manage_posts", "pages_manage_engagement", "read_insights")
 
 
 class InstagramError(RuntimeError):
@@ -67,6 +68,8 @@ def ready(cfg) -> bool:
 
 # -- API client ---------------------------------------------------------------------
 class Client:
+    Error = InstagramError  # facebook.Client raises FacebookError
+
     def __init__(self, icfg: dict, token: dict | None = None, session=None):
         self.c = icfg
         tok = token or load_token(icfg)
@@ -91,7 +94,7 @@ class Client:
         try:
             r = self.http.request(method, url, headers=headers, **kw)
         except Exception as exc:  # noqa: BLE001  (requests errors can include the URL)
-            raise InstagramError(self._scrub(f"{method} {url.split('?')[0]} failed: {exc}")) from None
+            raise self.Error(self._scrub(f"{method} {url.split('?')[0]} failed: {exc}")) from None
         try:
             body = r.json()
         except ValueError:
@@ -100,7 +103,7 @@ class Client:
             e = body.get("error", {}) if isinstance(body, dict) else {}
             msg = e.get("error_user_msg") or e.get("message") or (getattr(r, "text", "") or "")[:300]
             code = "/".join(str(x) for x in (e.get("code"), e.get("error_subcode")) if x)
-            raise InstagramError(self._scrub(f"HTTP {r.status_code} {code}: {msg}".replace("  ", " ")))
+            raise self.Error(self._scrub(f"HTTP {r.status_code} {code}: {msg}".replace("  ", " ")))
         return body
 
     def account(self) -> dict:
@@ -175,6 +178,12 @@ def login(icfg: dict, app_id: str, app_secret: str, user_token: str, username: s
     long_user = get("oauth/access_token", grant_type="fb_exchange_token", client_id=app_id,
                     client_secret=app_secret, fb_exchange_token=user_token)["access_token"]
     secrets.append(long_user)
+    try:  # what the token may do: posting to Instagram and Facebook, reading their numbers
+        granted = {p.get("permission") for p in get("me/permissions", access_token=long_user).get("data", [])
+                   if p.get("status") == "granted"}
+        missing = [p for p in PERMISSIONS if p not in granted]
+    except InstagramError:
+        missing = None
     pages = get("me/accounts", access_token=long_user,
                 fields="id,name,access_token,instagram_business_account{id,username}").get("data", [])
     linked = [p for p in pages if p.get("instagram_business_account")]
@@ -188,7 +197,7 @@ def login(icfg: dict, app_id: str, app_secret: str, user_token: str, username: s
             "ig_user_id": page["instagram_business_account"]["id"],
             "username": page["instagram_business_account"].get("username", ""), "saved_at": time.time()}
     save_token(icfg, data)
-    return {k: v for k, v in data.items() if k != "page_token"}
+    return {**{k: v for k, v in data.items() if k != "page_token"}, "missing": missing}
 
 
 # -- file and caption ---------------------------------------------------------------
@@ -221,70 +230,26 @@ def cover_offset_ms(clip_dir: Path) -> int:
         return 0
 
 
-# -- per-post state -----------------------------------------------------------------
+# -- per-post state (shared with Facebook: publish.py) -------------------------------
 def ig_entry(posted_json) -> dict | None:
-    try:
-        posted = json.loads(posted_json or "{}") if isinstance(posted_json, str) else (posted_json or {})
-    except json.JSONDecodeError:
-        return None
-    e = posted.get("instagram")
-    if e is not None and "state" not in e:
-        e = dict(e, state="done")
-    return e
+    return publish.entry(posted_json, "instagram")
 
 
 def set_entry(conn, cid: str, entry: dict, **post_fields) -> None:
-    row = conn.execute("SELECT posted FROM posts WHERE candidate_id=?", (cid,)).fetchone()
-    posted = json.loads((row["posted"] if row else None) or "{}")
-    posted["instagram"] = entry
-    db.update(conn, "posts", "candidate_id", cid, posted=json.dumps(posted), updated_at=time.time(), **post_fields)
+    publish.set_entry(conn, cid, "instagram", entry, **post_fields)
 
 
 def request_publish(conn, cid: str, by: str) -> tuple[bool, str]:
     """Owner pressed "Publish to Instagram now": the posts service picks it up within a minute."""
-    row = conn.execute("SELECT status, posted FROM posts WHERE candidate_id=?", (cid,)).fetchone()
-    if row is None or row["status"] not in posts.PLANNED:
-        return False, "approve the post first"
-    e = ig_entry(row["posted"]) or {}
-    if e.get("state") in ("done", "publishing", "queued"):
-        return False, f"already {e['state']} on Instagram"
-    set_entry(conn, cid, {"state": "queued", "at": time.time(), "by": by, "attempts": int(e.get("attempts") or 0)})
-    return True, "queued for Instagram; it goes out within a minute or two"
+    return publish.request_publish(conn, cid, by, "instagram")
 
 
 def recover_interrupted(conn) -> None:
-    """A publish cut off by a restart may or may not have reached Instagram: never retry it blindly."""
-    for r in conn.execute("SELECT candidate_id, posted FROM posts WHERE posted LIKE '%\"publishing\"%'").fetchall():
-        e = ig_entry(r["posted"]) or {}
-        if e.get("state") == "publishing":
-            set_entry(conn, r["candidate_id"], dict(e, state="failed", attempts=99,
-                                                    error="interrupted by a restart; check the Instagram profile "
-                                                          "before trying again"))
+    publish.recover_interrupted(conn, "instagram")
 
 
 def due(rows: list[dict], now: datetime, icfg: dict, last_auto: float) -> tuple[dict | None, str]:
-    """Next post to publish: owner requests first, then (auto mode) the earliest planned post whose
-    slot has passed. `rows` are posts rows as dicts with plan_day, slot, status and posted."""
-    queued = [r for r in rows if (ig_entry(r["posted"]) or {}).get("state") == "queued"]
-    if queued:
-        return min(queued, key=lambda r: (ig_entry(r["posted"]) or {}).get("at", 0)), "owner"
-    statuses = AUTO_MODES.get(icfg.get("auto_publish", "off"), ())
-    if not statuses or now.timestamp() - last_auto < float(icfg["min_gap_min"]) * 60:
-        return None, ""
-    cands = []
-    for r in rows:
-        if r["status"] not in statuses or not r["plan_day"] or not r["slot"]:
-            continue
-        e = ig_entry(r["posted"]) or {}
-        if e.get("state") in ("done", "publishing") or int(e.get("attempts") or 0) >= int(icfg["max_attempts"]):
-            continue
-        at = datetime.strptime(f"{r['plan_day']} {r['slot']}", "%Y-%m-%d %H:%M").replace(tzinfo=now.tzinfo)
-        age_h = (now - at).total_seconds() / 3600
-        if 0 <= age_h <= float(icfg["max_overdue_h"]):
-            cands.append((at, r))
-    if not cands:
-        return None, ""
-    return min(cands, key=lambda x: x[0])[1], "auto"
+    return publish.due(rows, now, icfg, last_auto, "instagram")
 
 
 def publish_post(conn, cfg, cid: str, by: str, client: Client | None = None, prepare_fn=prepare) -> str:
@@ -337,34 +302,12 @@ def publish_post(conn, cfg, cid: str, by: str, client: Client | None = None, pre
     url = client.permalink(media)
     now = time.time()
     set_entry(conn, cid, {"state": "done", "at": now, "by": by, "attempts": attempts, "id": media, "url": url},
-              status="posted", status_by=by, status_at=now)
+              **publish.posted_fields(conn, cid, by, now))
     db.event(conn, "instagram_published", login=cand["login"], detail={"candidate": cid, "media": media, "by": by})
     log.info("published %s on Instagram (%s)", cid, url or media)
     return url
 
 
 def publish_step(conn, cfg, state: dict) -> bool:
-    """One posts-service tick: publish at most one due post. `state` keeps last_auto and backoff."""
-    icfg = cfg["instagram"]
-    if not ready(cfg):
-        return False
-    rows = [dict(r) for r in conn.execute(
-        f"SELECT candidate_id, status, plan_day, slot, posted FROM posts WHERE status IN "
-        f"({','.join('?' * len(posts.PLANNED))})", posts.PLANNED)]
-    now = datetime.now(ZoneInfo(cfg["run"]["timezone"]))
-    last_auto = float(db.meta_get(conn, "instagram_last_auto", 0) or 0)
-    row, why = due(rows, now, icfg, last_auto)
-    # after a failure, automatic posts pause; a button press by the owner always goes through
-    if row is None or (why == "auto" and time.time() < state.get("backoff_until", 0)):
-        return False
-    by = (ig_entry(row["posted"]) or {}).get("by", "auto") if why == "owner" else "auto"
-    try:
-        publish_post(conn, cfg, row["candidate_id"], by)
-        db.meta_set(conn, "instagram_error", None)
-        if why == "auto":
-            db.meta_set(conn, "instagram_last_auto", time.time())
-    except InstagramError as exc:
-        log.warning("Instagram publish failed for %s: %s", row["candidate_id"], exc)
-        db.meta_set(conn, "instagram_error", {"t": time.time(), "candidate": row["candidate_id"], "error": str(exc)[:300]})
-        state["backoff_until"] = time.time() + 1800
-    return True
+    """One posts-service tick: publish at most one due post. `state` keeps the backoff."""
+    return publish.step(conn, cfg, "instagram", state, lambda c, f, cid, by: publish_post(c, f, cid, by))

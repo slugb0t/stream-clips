@@ -16,7 +16,7 @@ import urllib.parse
 from datetime import datetime
 from pathlib import Path
 
-from . import analytics, cleanup, db, instagram, posts, taste, topclips
+from . import analytics, cleanup, db, facebook, instagram, posts, publish, taste, topclips
 
 STATUS_TABS = [("review", "To review"), ("held", "Held back"), ("approved", "Approved"), ("auto_picked", "Auto-picked"), ("posted", "Posted"),
                ("rejected", "Rejected"), ("undrafted", "No draft yet"), ("all", "All")]
@@ -578,6 +578,10 @@ def handle_action(app, cid: str, form: dict, source: str) -> tuple[bool, str]:
         if not instagram.ready(cfg):
             return False, "Instagram is not connected or publishing is turned off (instagram.enabled)"
         return instagram.request_publish(conn, cid, source)
+    if action == "fb_publish":
+        if not facebook.ready(cfg):
+            return False, "Facebook is not connected or publishing is turned off (facebook.enabled)"
+        return publish.request_publish(conn, cid, source, "facebook")
     rcfg = cfg.render_for(c["login"])
     fields = {}
     if "caption" in form:  # owner edits may run longer than drafts; both platforms allow far more
@@ -635,9 +639,13 @@ def handle_action(app, cid: str, form: dict, source: str) -> tuple[bool, str]:
         posted = _jl(p["posted"], {})
         posted["done"] = {"at": now, "by": source}
         db.update(conn, "posts", "candidate_id", cid, posted=json.dumps(posted), status="posted", status_by=source,
-                  status_at=now, updated_at=now, **fields)
-        freed = cleanup.purge_now(conn, cfg, cid, "done")
+                  status_at=now, updated_at=now, planned_as=publish.planned_as(p), **fields)
         taste.rescore(conn, cfg, c["login"])
+        # Instagram or Facebook still to post it by themselves: clean-up deletes the video after that
+        waiting = publish.pending(cfg, conn.execute("SELECT * FROM posts WHERE candidate_id=?", (cid,)).fetchone(), now)
+        if waiting:
+            return True, f"done; the video is deleted once {' and '.join(publish.LABELS[k] for k in waiting)} posted it"
+        freed = cleanup.purge_now(conn, cfg, cid, "done")
         return True, f"done, {freed / 1e6:.0f} MB freed"
     if action == "regen":
         posts.set_status(conn, cfg, cid, "regen", source)
@@ -651,7 +659,7 @@ def handle_action(app, cid: str, form: dict, source: str) -> tuple[bool, str]:
         posted = _jl(p["posted"], {})
         posted[platform] = {"at": now, "url": _q(form, "url").strip()[:500], "by": source}
         db.update(conn, "posts", "candidate_id", cid, posted=json.dumps(posted), status="posted", status_by=source,
-                  status_at=now, updated_at=now)
+                  status_at=now, updated_at=now, planned_as=publish.planned_as(p))
         return True, f"marked posted on {platform}"
     if action == "stats":  # older forms: one platform's numbers (the Results section saves through analytics)
         entry = {k: _q(form, k) for k in ("platform", *analytics.COUNTS)}
@@ -704,6 +712,9 @@ def api_get(app, cid: str) -> dict | None:
     out["transcript"] = ev.get("transcript", "")
     out["caption_text"] = ev.get("caption_text", "")
     out["why"] = dict(why_lines(c, p))
+    mult, notes = analytics.trait_effect(conn, app.cfg, analytics.traits(conn, app.cfg), c)
+    if notes:
+        out["why"]["How clips like it do"] = "; ".join(notes) + f": ranks {round(100 * (mult - 1)):+d}%"
     out["feedback"] = [dict(r) for r in conn.execute(
         "SELECT t, source, kind, text, before, after FROM post_feedback WHERE candidate_id=? ORDER BY t DESC", (cid,))]
     return out

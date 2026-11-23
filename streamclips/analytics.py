@@ -34,6 +34,7 @@ from . import db
 log = logging.getLogger("clips.analytics")
 
 PLATFORM_LABELS = {"tiktok": "TikTok", "instagram": "Instagram", "facebook": "Facebook Reels", "youtube": "YouTube Shorts"}
+SOURCES = ("form", "screenshot", "api")  # how a snapshot was entered; "api": read from Meta by the app
 COUNTS = ("views", "likes", "comments", "shares", "reposts", "saves")
 ENGAGE = ("likes", "comments", "shares", "reposts", "saves")
 EXTRA = ("avg_watch_s", "full_watch_pct")
@@ -196,18 +197,20 @@ def save(conn, cfg, cid: str, entries: list, by: str, now: float | None = None) 
                 return False, f"{keys[pf]}: posted date not understood", []
         at = min(at or now, now)
         rid = e.get("read_id")
-        rows.append((pf, vals, at, int(rid) if isinstance(rid, int) or str(rid or "").isdigit() else None))
+        rid = int(rid) if isinstance(rid, int) or str(rid or "").isdigit() else None
+        src = str(e.get("source") or "") if e.get("source") in SOURCES else ("screenshot" if rid else "form")
+        rows.append((pf, vals, at, rid, src))
     if not rows:
         return False, "no numbers to save", []
     posted = _jl(p["posted"], {})
     ids = []
     with db.tx(conn):
-        for pf, vals, at, rid in rows:
+        for pf, vals, at, rid, src in rows:
             cur = conn.execute(
                 "INSERT INTO post_stats(candidate_id,platform,t,posted_at,views,likes,comments,shares,reposts,saves,"
                 "avg_watch_s,full_watch_pct,source,read_id,by) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                 (cid, pf, now, at, *(vals[k] for k in COUNTS), vals["avg_watch_s"], vals["full_watch_pct"],
-                 "screenshot" if rid else "form", rid, by[:40]))
+                 src, rid, by[:40]))
             ids.append(cur.lastrowid)
             e = posted.get(pf)
             if not isinstance(e, dict) or e.get("state", "done") != "done":
@@ -216,7 +219,8 @@ def save(conn, cfg, cid: str, entries: list, by: str, now: float | None = None) 
                 e["at"] = at  # the date was corrected
         fields = {"posted": json.dumps(posted), "updated_at": now}
         if p["status"] != "posted":
-            fields.update(status="posted", status_by=by[:40], status_at=now)
+            fields.update(status="posted", status_by=by[:40], status_at=now,
+                          planned_as=p["status"] if p["status"] in ("approved", "auto_picked") else p["planned_as"])
         db.update(conn, "posts", "candidate_id", cid, **fields)
     taste.rescore(conn, cfg, p["c_login"])
     n = len(ids)
@@ -280,22 +284,40 @@ def _pct(x: float, xs: list[float]) -> float:
     return (below + 0.5 * same) / len(xs)
 
 
-def scores(snaps: dict[tuple[str, str], dict], views_weight: float) -> dict[str, dict]:
+def hold_of(s: dict, duration: float | None) -> float | None:
+    """Average watch time as a share of the clip's length (0 to 1), when the platform gives it."""
+    if not duration or duration <= 0 or s.get("avg_watch_s") is None:
+        return None
+    return max(0.0, min(1.0, float(s["avg_watch_s"]) / float(duration)))
+
+
+def scores(snaps: dict[tuple[str, str], dict], views_weight: float, durations: dict[str, float] | None = None,
+           hold_weight: float = 0.0) -> dict[str, dict]:
     """clip -> {"score": 0..1, "platforms": {platform: score}, "views": total, "best": platform
-    with the most views}."""
+    with the most views, "hold": {platform: share watched}}. Where a platform gives the average
+    watch time (for at least two clips), how much of the clip viewers watched counts hold_weight,
+    taken out of the views weight."""
     by_pf: dict[str, list[dict]] = {}
     for (_cid, pf), s in snaps.items():
         by_pf.setdefault(pf, []).append(s)
     out: dict[str, dict] = {}
+    durations = durations or {}
     for pf, rows in by_pf.items():
         views = [float(r["views"] or 0) for r in rows]
         eng = [float(r["engagement"]) for r in rows]
+        holds = {id(r): hold_of(r, durations.get(r["candidate_id"])) for r in rows}
+        held = [h for h in holds.values() if h is not None]
         for r in rows:
-            x = out.setdefault(r["candidate_id"], {"platforms": {}, "views": 0, "by_views": {}})
+            x = out.setdefault(r["candidate_id"], {"platforms": {}, "views": 0, "by_views": {}, "hold": {}})
             x["views"] += int(r["views"] or 0)
             x["by_views"][pf] = int(r["views"] or 0)
+            h = holds[id(r)]
+            if h is not None:
+                x["hold"][pf] = round(h, 3)
             if len(rows) > 1:  # a platform with one clip says nothing about how it did
-                sc = views_weight * _pct(float(r["views"] or 0), views) + (1 - views_weight) * _pct(float(r["engagement"]), eng)
+                hw = hold_weight if h is not None and len(held) > 1 else 0.0
+                sc = ((views_weight - hw) * _pct(float(r["views"] or 0), views)
+                      + (1 - views_weight) * _pct(float(r["engagement"]), eng) + (hw * _pct(h, held) if hw else 0.0))
                 x["platforms"][pf] = round(sc, 4)
     for x in out.values():
         x["score"] = round(sum(x["platforms"].values()) / len(x["platforms"]), 4) if x["platforms"] else 0.5
@@ -303,11 +325,32 @@ def scores(snaps: dict[tuple[str, str], dict], views_weight: float) -> dict[str,
     return out
 
 
+def clip_len(r) -> float:
+    """A clip's length in seconds from its candidates row (as postdesk._dur)."""
+    return float((r["refined_end"] or r["clamp_end"] or 0) - (r["refined_start"] or r["clamp_start"] or 0))
+
+
+def durations(conn, ids) -> dict[str, float]:
+    ids = sorted(set(ids))
+    out: dict[str, float] = {}
+    for i in range(0, len(ids), 500):
+        part = ids[i:i + 500]
+        for r in conn.execute(f"SELECT id, refined_start, refined_end, clamp_start, clamp_end FROM candidates "
+                              f"WHERE id IN ({','.join('?' * len(part))})", part):
+            out[r["id"]] = clip_len(r)
+    return out
+
+
+def scored(conn, cfg, snaps: dict) -> dict[str, dict]:
+    tc = cfg["taste"]
+    return scores(snaps, float(tc["audience_views_weight"]), durations(conn, [c for c, _pf in snaps]),
+                  float(tc.get("audience_hold_weight", 0.0)))
+
+
 def counted_scores(conn, cfg, now: float | None = None) -> dict[str, dict]:
     tc = cfg["taste"]
     now = now or time.time()
-    snaps = latest(conn, cfg, True, since=now - float(tc["audience_window_days"]) * 86400)
-    return scores(snaps, float(tc["audience_views_weight"]))
+    return scored(conn, cfg, latest(conn, cfg, True, since=now - float(tc["audience_window_days"]) * 86400))
 
 
 def audience(conn, cfg, now: float | None = None) -> dict:
@@ -381,7 +424,9 @@ def examples(conn, cfg, n: int, now: float | None = None) -> dict:
                              "WHERE c.id=?", (cid,)).fetchone()
             if r is None:
                 continue
-            nums = ", ".join(f"{labels.get(pf, pf)} {human(v)} views" for pf, v in sorted(x["by_views"].items(), key=lambda kv: -kv[1]))
+            nums = ", ".join(f"{labels.get(pf, pf)} {human(v)} views"
+                             + (f", watched {round(100 * x['hold'][pf])}% of it on average" if pf in x.get("hold", {}) else "")
+                             for pf, v in sorted(x["by_views"].items(), key=lambda kv: -kv[1]))
             what = taste._what(conn, cid)
             cap = (r["caption"] or "").strip()[:120]
             pct = round(100 * x["score"])
@@ -390,23 +435,99 @@ def examples(conn, cfg, n: int, now: float | None = None) -> dict:
     return out
 
 
+# -- clip traits that do well rank up --------------------------------------------------------
+TRAIT_KINDS = (("category", "Category"), ("length", "Length"), ("spike", "Chat reaction"))
+
+
+def traits_of(conn, cfg, r) -> dict[str, str]:
+    """What is known about a clip before review: its category, length bucket and chat reaction."""
+    from . import watch
+
+    game = watch.game_for(conn, cfg, r["game_id"])
+    dur = clip_len(r)
+    return {"category": game.get("short") or game.get("name") or "Other",
+            "length": _bucket(dur, LENGTHS) if dur > 0 else "",
+            "spike": "Twitch top clip" if r["source"] else _bucket(float(r["peak_ratio"] or 0), SPIKES)}
+
+
+def traits(conn, cfg, now: float | None = None) -> dict:
+    """How each trait does with viewers, once analytics.trait_min_clips clips have counted numbers:
+    {"active", "n", "min", "lift": {kind: {name: {"lift", "clips", "mult"}}}}. A trait group needs
+    trait_min_group clips; its ranking multiplier is lift ** 0.25 (1.4x typical views: +9%),
+    capped at +/- trait_max_lift."""
+    ac = cfg["analytics"]
+    sc = counted_scores(conn, cfg, now)
+    need = int(ac["trait_min_clips"])
+    out: dict = {"active": False, "n": len(sc), "min": need, "lift": {}}
+    if len(sc) < need:
+        return out
+    cap = float(ac["trait_max_lift"])
+    overall = statistics.median(x["views"] for x in sc.values()) or 0
+    if overall <= 0:
+        return out
+    ids = sorted(sc)
+    groups: dict[str, dict[str, list[int]]] = {}
+    for i in range(0, len(ids), 500):
+        part = ids[i:i + 500]
+        for r in conn.execute(f"SELECT * FROM candidates WHERE id IN ({','.join('?' * len(part))})", part):
+            for kind, name in traits_of(conn, cfg, r).items():
+                if name:
+                    groups.setdefault(kind, {}).setdefault(name, []).append(sc[r["id"]]["views"])
+    for kind, per in groups.items():
+        for name, views in per.items():
+            if len(views) < int(ac["trait_min_group"]):
+                continue
+            lift = statistics.median(views) / overall
+            mult = max(1 - cap, min(1 + cap, max(lift, 1e-6) ** 0.25))
+            out["lift"].setdefault(kind, {})[name] = {"lift": round(lift, 2), "clips": len(views), "mult": round(mult, 3)}
+    out["active"] = True
+    return out
+
+
+def trait_effect(conn, cfg, tab: dict, r) -> tuple[float, list[str]]:
+    """(ranking multiplier, plain notes) for one clip (a candidates row), from traits()."""
+    if not tab.get("active"):
+        return 1.0, []
+    mult, notes = 1.0, []
+    names = traits_of(conn, cfg, r)
+    for kind, _label in TRAIT_KINDS:
+        g = tab["lift"].get(kind, {}).get(names.get(kind) or "")
+        if g:
+            mult *= g["mult"]
+            notes.append(f"{names[kind]}: {g['lift']:.1f}x typical views ({g['clips']} clips)")
+    cap = float(cfg["analytics"]["trait_max_lift"])
+    return max(1 - cap, min(1 + cap, mult)), notes
+
+
 # -- what still needs numbers -----------------------------------------------------------------
 def due(conn, cfg, now: float | None = None) -> list[dict]:
-    """Posted clips between analytics.due_after_h and due_window_days old with no counted numbers."""
+    """Posted clips between analytics.due_after_h and due_window_days old that still need numbers
+    typed in: a platform it was posted on by hand has no counted numbers (Done alone counts as one,
+    usually TikTok). Platforms the app reads from Meta itself (metastats.py) are not asked for."""
+    from . import metastats
+
     ac = cfg["analytics"]
     now = now or time.time()
     lo, hi = now - float(ac["due_window_days"]) * 86400, now - float(ac["due_after_h"]) * 3600
-    counted = {cid for cid, _pf in latest(conn, cfg, True, since=lo)}
+    counted = set(latest(conn, cfg, True, since=lo))
     have = {cid for cid, _pf in latest(conn, cfg, False, since=lo)}
+    live = metastats.platforms(cfg)
     out = []
     for r in conn.execute("SELECT p.candidate_id AS id, p.posted, c.login, c.dir FROM posts p JOIN candidates c ON c.id=p.candidate_id "
                           "WHERE p.status='posted' AND p.status_at>=?", (lo,)):
         at = default_posted_at(r["posted"])
-        if at is None or not lo <= at <= hi or r["id"] in counted:
+        if at is None or not lo <= at <= hi:
             continue
+        posted = _jl(r["posted"], {})
         on = [k for k in posted_times(r["posted"]) if k in PLATFORM_LABELS]
-        out.append({"id": r["id"], "login": r["login"], "dir": r["dir"], "posted_at": at, "platforms": on,
-                    "early": r["id"] in have})
+        hand = [k for k in on if not metastats.readable(cfg, k, posted.get(k), live)]
+        if hand:
+            if all((r["id"], k) in counted for k in hand):
+                continue
+        elif "done" not in posted or any((r["id"], k) in counted for k in PLATFORM_LABELS if k not in on):
+            continue  # every platform is read by the app, or the Done platform has its numbers
+        out.append({"id": r["id"], "login": r["login"], "dir": r["dir"], "posted_at": at,
+                    "platforms": [k for k in hand if (r["id"], k) not in counted], "early": r["id"] in have})
     return sorted(out, key=lambda d: d["posted_at"])
 
 
@@ -422,7 +543,7 @@ def _bucket(x: float, table) -> str:
 
 def results(conn, cfg, days: float | None = None, platform: str | None = None, now: float | None = None) -> dict:
     """Everything the Results page shows. `platform` None means all platforms (views added up)."""
-    from . import postdesk, taste, watch
+    from . import metastats, postdesk, taste, watch
 
     now = now or time.time()
     tc = cfg["taste"]
@@ -434,8 +555,8 @@ def results(conn, cfg, days: float | None = None, platform: str | None = None, n
     if platform:
         snaps = {k: v for k, v in snaps.items() if k[1] == platform}
     counted = {k: v for k, v in snaps.items() if v["counted"]}
-    sc_all = scores(snaps, vw)
-    sc = scores(counted, vw)
+    sc_all = scored(conn, cfg, snaps)
+    sc = scored(conn, cfg, counted)
 
     tiles = []
     for key, label in pfs:
@@ -476,7 +597,9 @@ def results(conn, cfg, days: float | None = None, platform: str | None = None, n
                 "score": round(100 * x["score"]) if x.get("score") is not None else None, "views": x["views"], "best": x["best"],
                 "platforms": [{"key": pf, "label": PLATFORM_LABELS.get(pf, pf), "views": s["views"], "likes": s["likes"],
                                "comments": s["comments"], "shares": s["shares"], "reposts": s["reposts"], "saves": s["saves"],
-                               "engagement": round(100 * s["engagement"], 2), "age_h": round(s["age_h"], 1), "counted": s["counted"]}
+                               "engagement": round(100 * s["engagement"], 2), "age_h": round(s["age_h"], 1), "counted": s["counted"],
+                               "hold": round(100 * x["hold"][pf]) if pf in x.get("hold", {}) else None,
+                               "auto": s["source"] == "api"}
                               for pf, s in sorted(per.items(), key=lambda kv: -(kv[1]["views"] or 0))]}
 
     groups: dict[str, list[dict]] = {}
@@ -506,6 +629,7 @@ def results(conn, cfg, days: float | None = None, platform: str | None = None, n
         "bottom": [clip_row(c, x) for c, x in ranked[::-1][:5]] if len(ranked) > 5 else [],
         "recent": [clip_row(c, x) for c, x in recent[:30]],
         "due": due(conn, cfg, now),
+        "auto_platforms": metastats.platforms(cfg),
         "steering": {"active": aud["active"], "counted": aud["n"], "min": aud["min"],
                      "min_age_h": float(tc["audience_min_age_h"])},
     }
