@@ -209,6 +209,11 @@ def main(argv=None) -> int:
     sp = sub.add_parser("topclips", help="make a few of the day's Twitch top clips into clips (topclips.py)")
     sp.add_argument("--if-due", action="store_true", help="only once a day, after topclips.daily_at (the timer)")
     sp.add_argument("--dry-run", action="store_true", help="show the picks; download and queue nothing")
+    sp = sub.add_parser("scout", help="streamer suggestions: sample who is live, fetch clips, show the list (scout.py)")
+    sp.add_argument("--if-due", action="store_true", help="only what is due (the timer, every 10 minutes)")
+    sp.add_argument("--clips", action="store_true", help="also fetch the Twitch clips now")
+    sp.add_argument("--show", action="store_true", help="only print the current suggestions; fetch nothing")
+    sp.add_argument("--days", type=float, default=7)
     sp = sub.add_parser("layout", help="each streamer's measured webcam; --measure asks for a new measurement")
     sp.add_argument("--measure", metavar="LOGIN")
     sp = sub.add_parser("candidates")
@@ -344,6 +349,25 @@ def main(argv=None) -> int:
         for p in st["picked"]:
             print(f"  #{p['rank']:<4} {p['login']:15} {p['views']:>6} views {p['seconds']:>3}s  {p.get('id') or p.get('error') or '(dry run)'}"
                   f"  {p['title']}")
+    elif args.cmd == "scout":
+        from . import scout
+        from .twitch import Helix, TokenProvider
+        conn = db.connect(cfg["paths"]["state_db"])
+        db.init(conn)
+        if not args.show:
+            helix = Helix(TokenProvider(cfg["twitch"]["client_id"], cfg["paths"]["token_file"], owner=False))
+            st = scout.run(conn, cfg, helix, if_due=args.if_due, clips=True if args.clips else None)
+            if st and not args.if_due:
+                print(json.dumps(st))
+        if args.show or not args.if_due:
+            t = scout.table(conn, cfg, days=args.days)
+            print(f"sampled {t['sampled_h']} h{' (early: scored on clip moments and viewers)' if t['early'] else ''}; "
+                  f"{t['considered']} streamers considered")
+            for s in t["suggestions"][:15]:
+                print(f"  {s['score']:>3}  {s['login']:20} {'; '.join(s['why'])}")
+            print("watched:")
+            for s in t["watched"]:
+                print(f"  {s['score']:>3}  {s['login']:20} {'; '.join(s['why']) or 'not seen live this window'}")
     elif args.cmd == "layout":
         from . import layout
         conn = db.connect(cfg["paths"]["state_db"])

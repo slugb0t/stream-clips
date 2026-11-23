@@ -209,6 +209,26 @@ DEFAULTS: dict[str, Any] = {
         "due_window_days": 30,  # and stop asking after this
         "max_upload_mb": 6,  # screenshot upload limit
     },
+    "scout": {  # streamer suggestions from Twitch (scout.py, Find streamers page); changes nothing by itself
+        "enabled": True,
+        "categories": [],  # Twitch category ids to scout; empty: the default category (GTA VI)
+        "languages": ["en"],  # stream languages suggested (captions are English)
+        "sample_every_min": 10,  # clips-scout.timer runs every 10 minutes
+        "top_n": 300,  # most watched live streams written down per sample
+        "daily_at": "07:30",  # local time: the daily Twitch clips fetch
+        "clip_candidates": 60,  # streamers whose clips are fetched daily (most hours seen), plus the watched ones
+        "clip_fetch_max": 300,  # clips per streamer per day
+        "sweep_days": 7,  # first run: Twitch's top clips of the category over this many days, for a quick start
+        "sweep_max": 1000,
+        "min_clip_views": 50,  # a clip moment counts with at least this many views
+        "min_hours": 3,  # suggested only with this many hours seen in the window (less while sampling is young)
+        "keep_days": 14,
+        "show": 30,  # suggestions listed
+        "w_moments": 0.35,  # score: clip moments per hour (how clippable)
+        "w_hours": 0.25,  # hours streamed in the category
+        "w_free": 0.2,  # streams while a recorder is free
+        "w_viewers": 0.2,  # typical viewers (log scale)
+    },
     "topclips": {  # Twitch's own popular clips of the watched streamers, a few a day (topclips.py)
         "enabled": True,
         "daily_at": "08:00",  # local time (run.timezone); clips-topclips.timer checks every hour

@@ -20,9 +20,9 @@ systemctl daemon-reload
 LOGINS=$(/usr/local/bin/clips status --json | /var/cache/clips/venv/bin/python -c 'import json,sys; print(" ".join(c["login"] for c in json.load(sys.stdin)["channels"]))')
 ACTIVE=$(/usr/local/bin/clips status --json | /var/cache/clips/venv/bin/python -c 'import json,sys; print(" ".join(c["login"] for c in json.load(sys.stdin)["channels"] if c["desired"]))')
 
-systemctl enable -q clips-monitor clips-chat clips-worker clips-web clips-posts clips-report.timer clips-retention.timer clips-backup-state.timer clips-topclips.timer clips-recorders.path clips-recorders.timer
+systemctl enable -q clips-monitor clips-chat clips-worker clips-web clips-posts clips-report.timer clips-retention.timer clips-backup-state.timer clips-topclips.timer clips-scout.timer clips-recorders.path clips-recorders.timer
 systemctl restart clips-monitor clips-chat clips-worker clips-web clips-posts
-systemctl start clips-report.timer clips-retention.timer clips-backup-state.timer clips-topclips.timer
+systemctl start clips-report.timer clips-retention.timer clips-backup-state.timer clips-topclips.timer clips-scout.timer
 for l in $LOGINS; do
   systemctl enable -q "clips-record@$l"
   if [[ " $ACTIVE " == *" $l "* ]] && [ "$RESTART_REC" != "--restart-recorders" ]; then
