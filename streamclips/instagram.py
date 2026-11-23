@@ -32,7 +32,7 @@ AUTO_MODES = publish.AUTO_MODES
 CAPTION_MAX, HASHTAG_MAX = 2200, 30
 # The token's permissions: publishing (Instagram, Facebook Reels) and reading the numbers back.
 PERMISSIONS = ("instagram_basic", "instagram_content_publish", "instagram_manage_insights", "pages_show_list",
-               "pages_read_engagement", "pages_manage_posts", "read_insights")
+               "pages_read_engagement", "pages_manage_posts", "pages_manage_engagement", "read_insights")
 
 
 class InstagramError(RuntimeError):

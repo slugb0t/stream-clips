@@ -56,6 +56,7 @@ async function doneTicked() {
         <p class="text-sm text-muted">
           If fewer than {{ data.min_per_day }} are approved by {{ data.autopick_at }}, the best drafts are auto-picked.
           After posting, press <b>Done</b>: the clip leaves this list and its video files are deleted.
+          <span v-if="data.auto_on.length">{{ data.auto_on.join(' and ') }} post at the slot by themselves, also after Done; the video is kept until then.</span>
           <NuxtLink to="/posts?status=posted" class="text-primary">{{ data.done_7d }} done in the last 7 days</NuxtLink>.
         </p>
 

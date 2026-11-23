@@ -68,6 +68,10 @@ def _warnings(conn) -> list[dict]:
         e = db.meta_get(conn, f"{key}_error")
         if isinstance(e, dict):
             out.append({"kind": key, "title": publish.LABELS[key], "text": e.get("error", ""), "clip": e.get("candidate")})
+    e = db.meta_get(conn, "meta_stats_error")
+    if isinstance(e, dict):
+        out.append({"kind": "meta_stats", "title": f"{publish.LABELS.get(e.get('platform'), 'Meta')} numbers",
+                    "text": e.get("error", ""), "clip": e.get("candidate")})
     return out
 
 
@@ -309,6 +313,7 @@ def queue(app) -> dict:
         "WHERE p.status IN ('approved','auto_picked','posted') AND c.purged_at IS NULL ORDER BY p.plan_day, p.slot").fetchall()
     days: dict[str, list] = {}
     best = analytics.best_on(conn, app.cfg)
+    auto_on = [k for k in publish.PLATFORMS if app.cfg[k].get("auto_publish", "off") != "off" and publish.ready(app.cfg, k)]
     for r in rows:
         posted = _jl(r["posted"], {})
         if "done" in posted:
@@ -320,6 +325,8 @@ def queue(app) -> dict:
             if e:
                 s = e.get("state", "done")
                 states.append(f"{lbl} {'posted' if s == 'done' else s}")
+            elif k in auto_on and k in publish.pending(app.cfg, r):
+                states.append(f"{lbl} automatic")
         day = r["plan_day"] or "unplanned"
         days.setdefault(day, []).append({
             "id": r["cid"], "login": r["c_login"], "slot": r["slot"] or "", "status": r["status"],
@@ -332,7 +339,8 @@ def queue(app) -> dict:
                           (time.time() - 7 * 86400,)).fetchone()[0]
     return {"days": [{"day": d, "label": "Today" if d == today_s else d, "items": days[d]} for d in sorted(days)],
             "done_7d": n_done, "min_per_day": int(pc["min_per_day"]), "max_per_day": int(pc["max_per_day"]),
-            "slots": list(pc["slots"]), "autopick_at": pc["autopick_at"]}
+            "slots": list(pc["slots"]), "autopick_at": pc["autopick_at"],
+            "auto_on": [publish.LABELS[k] for k in auto_on]}
 
 
 def queue_done(app, body: dict) -> tuple[int, dict]:

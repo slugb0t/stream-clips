@@ -125,7 +125,7 @@ export interface ClipResults {
 }
 export interface ResultTile { key: string, label: string, clips: number, views: number, median_views: number, engagement: number, best: number, compared: number }
 export interface ResultGroup { name: string, clips: number, median_views: number, lift: number | null, score: number, enough: boolean }
-export interface ResultPlatform { key: string, label: string, views: number | null, likes: number | null, comments: number | null, shares: number | null, reposts: number | null, saves: number | null, engagement: number, age_h: number, counted: boolean }
+export interface ResultPlatform { key: string, label: string, views: number | null, likes: number | null, comments: number | null, shares: number | null, reposts: number | null, saves: number | null, engagement: number, age_h: number, counted: boolean, hold: number | null, auto: boolean }
 export interface ResultClip { id: string, login: string, caption: string, posted_at: number | null, duration: number, category: string, score: number | null, views: number, best: string, platforms: ResultPlatform[], thumb: string | null }
 export interface DueClip { id: string, login: string, posted_at: number, platforms: string[], early: boolean, thumb: string | null }
 export interface Results {
@@ -141,6 +141,7 @@ export interface Results {
   bottom: ResultClip[]
   recent: ResultClip[]
   due: DueClip[]
+  auto_platforms: string[]
   steering: { active: boolean, counted: number, min: number, min_age_h: number }
 }
 
@@ -192,6 +193,7 @@ export interface Queue {
   max_per_day: number
   slots: string[]
   autopick_at: string
+  auto_on: string[]
 }
 
 export interface Streamer {
