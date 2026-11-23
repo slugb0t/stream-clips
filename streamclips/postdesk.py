@@ -712,6 +712,9 @@ def api_get(app, cid: str) -> dict | None:
     out["transcript"] = ev.get("transcript", "")
     out["caption_text"] = ev.get("caption_text", "")
     out["why"] = dict(why_lines(c, p))
+    mult, notes = analytics.trait_effect(conn, app.cfg, analytics.traits(conn, app.cfg), c)
+    if notes:
+        out["why"]["How clips like it do"] = "; ".join(notes) + f": ranks {round(100 * (mult - 1)):+d}%"
     out["feedback"] = [dict(r) for r in conn.execute(
         "SELECT t, source, kind, text, before, after FROM post_feedback WHERE candidate_id=? ORDER BY t DESC", (cid,))]
     return out

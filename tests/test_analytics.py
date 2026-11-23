@@ -201,6 +201,42 @@ class StoreTest(unittest.TestCase):
         only_ig = analytics.results(self.conn, self.cfg, 30, "instagram", self.now)
         self.assertEqual(only_ig["clips"], 1)
 
+    def test_watch_time_counts_where_the_platform_gives_it(self):
+        for cid, watch in (("a", "20s"), ("b", "5s"), ("c", None)):
+            self.clip(cid)
+            self.save(cid, platform="instagram", views=1000, likes=50, avg_watch=None, avg_watch_s=watch)
+        sc = analytics.counted_scores(self.conn, self.cfg, self.now)
+        self.assertGreater(sc["a"]["score"], sc["b"]["score"])
+        self.assertEqual(sc["a"]["hold"], {"instagram": 0.667})
+        self.assertEqual(sc["c"]["hold"], {})
+        self.cfg["taste"]["audience_hold_weight"] = 0.0
+        sc = analytics.counted_scores(self.conn, self.cfg, self.now)
+        self.assertEqual(sc["a"]["score"], sc["b"]["score"])
+        out = analytics.results(self.conn, self.cfg, 30, None, self.now)
+        self.assertEqual({r["id"]: r["platforms"][0]["hold"] for r in out["recent"]}, {"a": 67, "b": 17, "c": None})
+
+    def test_traits_that_do_well_rank_up_a_little(self):
+        from streamclips import posts
+
+        self.fill(19, views_of=lambda i: 10000 if i % 2 else 1000)
+        self.assertFalse(analytics.traits(self.conn, self.cfg, self.now)["active"])  # 19 clips: off
+        self.fill(1, views_of=lambda i: 10000, start=19)
+        for i in range(20):  # the clips that did well were short
+            self.conn.execute("UPDATE candidates SET refined_end=? WHERE id=?", (15 if i % 2 else 60, f"c{i}"))
+        for i in range(4):  # a chat group of 4 is too small to count
+            self.conn.execute("UPDATE candidates SET peak_ratio=10 WHERE id=?", (f"c{i}",))
+        tab = analytics.traits(self.conn, self.cfg, self.now)
+        self.assertTrue(tab["active"])
+        self.assertEqual(tab["lift"]["length"]["Under 20 s"]["mult"], 1.15)  # capped at +15%
+        self.assertEqual(tab["lift"]["length"]["50 s or more"]["mult"], 0.85)
+        self.assertNotIn("Chat 6x or more", tab["lift"]["spike"])
+        short = self.conn.execute("SELECT * FROM candidates WHERE id='c5'").fetchone()
+        mult, notes = analytics.trait_effect(self.conn, self.cfg, tab, short)
+        self.assertEqual(mult, 1.15)
+        self.assertTrue(any(n.startswith("Under 20 s: 1.8x typical views (10 clips)") for n in notes))
+        self.assertGreater(posts.score(7, 4.0, None, 0.0, mult), posts.score(7, 4.0))
+        self.assertEqual(posts.score(0, 1.0, "reject", 0.0, 1.15), posts.score(0, 1.0, "reject"))  # below zero: as is
+
     def test_best_platform_per_streamer(self):
         self.fill(4, login_of=lambda i: "kai")
         self.assertEqual(analytics.best_on(self.conn, self.cfg), {})  # one platform: nothing to compare
