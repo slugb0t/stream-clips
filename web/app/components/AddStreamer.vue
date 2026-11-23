@@ -5,7 +5,8 @@ import { errorText } from '~/utils/text'
 
 // Add a streamer to the watch list: check the Twitch account (it must exist), pick the categories
 // they are recorded in (the default one, GTA VI, to start), then start watching.
-const props = defineProps<{ defaultCategory: Category | null, inUse: Category[], full: boolean }>()
+// From Find streamers it opens with a login already filled in and checked (initialLogin).
+const props = defineProps<{ defaultCategory: Category | null, inUse: Category[], full: boolean, initialLogin?: string }>()
 const open = defineModel<boolean>('open', { required: true })
 const emit = defineEmits<{ added: [] }>()
 
@@ -27,11 +28,12 @@ const suggestions = computed(() => [
 
 watch(open, (o) => {
   if (o) {
-    login.value = ''
+    login.value = props.initialLogin ?? ''
     user.value = null
     picked.value = props.defaultCategory ? [{ ...props.defaultCategory }] : []
+    if (login.value) check()
   }
-})
+}, { immediate: true })
 
 async function check() {
   if (!login.value.trim()) return

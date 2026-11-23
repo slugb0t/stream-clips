@@ -26,10 +26,11 @@ const main = computed(() => [
   { label: 'Today', icon: 'i-lucide-house', to: '/', match: (p: string) => p === '/' },
   { label: 'Posts', icon: 'i-lucide-clapperboard', to: '/posts', badge: badges.value.review, match: (p: string) => p.startsWith('/posts') || p.startsWith('/p/') },
   { label: 'Queue', icon: 'i-lucide-calendar-check', to: '/queue', badge: badges.value.plan, match: (p: string) => p.startsWith('/queue') },
-  { label: 'Streamers', icon: 'i-lucide-radio-tower', to: '/streamers', match: (p: string) => p.startsWith('/streamers') }
+  { label: 'Streamers', icon: 'i-lucide-radio-tower', to: '/streamers', match: (p: string) => p.startsWith('/streamers') || p.startsWith('/scout') }
 ])
 const more = [
   { label: 'Results', icon: 'i-lucide-chart-no-axes-column', to: '/results' },
+  { label: 'Find streamers', icon: 'i-lucide-telescope', to: '/scout' },
   { label: 'Status', icon: 'i-lucide-activity', to: '/status' },
   { label: 'Pilot review', icon: 'i-lucide-clipboard-check', to: '/review' },
   { label: 'Miss check', icon: 'i-lucide-scan-search', to: '/eval' },

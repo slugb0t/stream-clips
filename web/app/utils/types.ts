@@ -357,3 +357,45 @@ export interface RemovalPreview {
   rendering: number
   gb: number
 }
+
+/** One streamer on the Find streamers page (scout.py), suggested or watched. */
+export interface ScoutCard {
+  login: string
+  name: string
+  image: string
+  type: string
+  score: number
+  hours: number
+  days: number
+  viewers: number
+  moments: number
+  moments_per_h: number | null
+  top_clip: { id: string, views: number, title: string } | null
+  free_share: number | null
+  live: { viewers: number, title: string } | null
+  last_seen: number | null
+  removed_before: boolean
+  why: string[]
+  quiet?: boolean
+  beaten_by?: number
+}
+
+export interface Scout {
+  days: number
+  label: string
+  early: boolean
+  sampled_h: number
+  min_hours: number
+  sampling_since: number | null
+  updated_at: number | null
+  clips_at: number | null
+  error: { t: number, error: string } | null
+  slots: number
+  considered: number
+  suggestions: ScoutCard[]
+  watched: ScoutCard[]
+  hidden: { login: string, name: string, at: number }[]
+  default_category: Category | null
+  categories: Category[]
+  full: boolean
+}

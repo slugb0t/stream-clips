@@ -15,7 +15,7 @@ import urllib.parse
 from datetime import datetime
 from pathlib import Path
 
-from . import analytics, control, db, eligibility, instagram, layout, postdesk, posts, streamerdesk, taste, topclips, watch
+from . import analytics, control, db, eligibility, instagram, layout, postdesk, posts, scout, streamerdesk, taste, topclips, watch
 
 SOURCE = "dorian"  # who acts through the app: the owner, as the classic forms record it
 LIST_KEYS = postdesk.FILTER_KEYS  # status, channel, sort
@@ -196,6 +196,30 @@ def stats_read(app, cid: str, body: dict) -> tuple[int, dict]:
     """Upload one screenshot of a post's numbers; the caption model reads it (clips-posts)."""
     ok, msg, rid = analytics.queue_read(app.conn(), app.cfg, cid, body.get("image"), _q(body, "platform") or None)
     return (200 if ok else 400), {"ok": ok, "message": msg, "id": rid}
+
+
+def scout_page(app, q: dict) -> dict:
+    """Find streamers: suggestions from Twitch, the watched streamers on the same scale."""
+    days_q = _q(q, "days", "7")
+    days = float(days_q) if days_q in ("3", "7", "14") else 7.0
+    conn = app.conn()
+    out = scout.table(conn, app.cfg, days)
+    # for the Add drawer: the default category, the categories in use, whether the list is full
+    out["default_category"] = watch.default_category(conn)
+    out["categories"] = [{"id": c["id"], "name": c["name"]} for c in watch.all_categories(conn)]
+    out["full"] = conn.execute("SELECT COUNT(*) FROM channels WHERE enabled=1").fetchone()[0] >= watch.MAX_STREAMERS
+    return out
+
+
+def scout_action(app, body: dict) -> tuple[int, dict]:
+    action, login = str(body.get("action") or ""), str(body.get("login") or "")[:40]
+    if action == "hide":
+        ok, msg = scout.hide(app.conn(), login, str(body.get("source") or SOURCE)[:40])
+    elif action == "unhide":
+        ok, msg = scout.unhide(app.conn(), login)
+    else:
+        ok, msg = False, "unknown action"
+    return (200 if ok else 400), {"ok": ok, "message": msg}
 
 
 def results(app, q: dict) -> dict:
@@ -675,6 +699,8 @@ def route(app, method: str, path: str, q: dict, body: dict | None = None) -> tup
             return 200, reports(app)
         if head == "results" and not rest:
             return 200, results(app, q)
+        if head == "scout" and not rest:
+            return 200, scout_page(app, q)
     elif method == "POST":
         if head == "posts" and len(rest) == 1:
             return post_action(app, rest[0], body)
@@ -686,6 +712,8 @@ def route(app, method: str, path: str, q: dict, body: dict | None = None) -> tup
             return queue_done(app, body)
         if head == "streamers" and not rest:
             return streamer_action(app, body)
+        if head == "scout" and not rest:
+            return scout_action(app, body)
         if head == "categories" and len(rest) == 1:
             return category_edit(app, rest[0], body)
         if head == "candidates" and len(rest) == 2 and rest[1] == "review":
