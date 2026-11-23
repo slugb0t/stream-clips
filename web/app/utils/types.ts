@@ -3,7 +3,7 @@
 export interface Tag { key: string, label: string }
 export interface Review { t: number, verdict: string, label: string, badge: string, tags: string[], text: string, page: string }
 export interface ChatLine { t: number, time: string, name: string, text: string }
-export interface Platform { key: string, label: string, state: string | null, url: string, auto: boolean, at: number | null, error: string }
+export interface Platform { key: string, label: string, state: string | null, url: string, auto: boolean, at: number | null, error: string, publish_action: string | null }
 export interface TwitchClip { title?: string, views?: number, url?: string, rank?: number, clipped_by?: string }
 
 export interface PostItem {

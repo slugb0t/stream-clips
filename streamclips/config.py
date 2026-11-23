@@ -366,6 +366,22 @@ DEFAULTS: dict[str, Any] = {
         "token_path": "/var/lib/clips/secrets/instagram.json",
         "tmp_dir": "/var/cache/clips/tmp",
     },
+    # Facebook Reels on the Page linked to Instagram (facebook.py), with the same login (clips ig login).
+    # The video copy, its temp folder and the token come from [instagram].
+    "facebook": {
+        "enabled": False,
+        "auto_publish": "off",  # as instagram.auto_publish: "off", "approved" or "all"
+        "min_gap_min": 120,
+        "max_overdue_h": 72,
+        "max_attempts": 3,
+        "api_version": "v27.0",
+        "graph": "https://graph.facebook.com",
+        "rupload": "https://rupload.facebook.com/video-upload",
+        "poll_s": 15,
+        "process_timeout_s": 900,
+        "request_timeout_s": 60,
+        "upload_timeout_s": 900,
+    },
     "channels": [],
 }
 

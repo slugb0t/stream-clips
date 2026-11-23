@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import type { PostActionResult, PostDetail, StatSnap } from '~/utils/types'
+import type { Platform, PostActionResult, PostDetail, StatSnap } from '~/utils/types'
 import { ago, compact, composeText, dayTime, errorText, filterQuery, loginOf } from '~/utils/text'
 
 // One clip on the post desk: watch it, pick or write the caption, judge it, approve or reject.
@@ -106,9 +106,10 @@ async function done() {
   const ok = await confirm({ title: 'Posted it everywhere you wanted?', description: 'Done deletes the video files; caption, thumbnail and transcript stay.', confirmLabel: 'Done, delete video', color: 'primary' })
   if (ok) act('done')
 }
-async function publish() {
-  const ok = await confirm({ title: 'Publish this clip on Instagram now?', description: 'It goes out as a Reel with the saved caption and hashtags.', confirmLabel: 'Publish', color: 'primary' })
-  if (ok) act('ig_publish', {}, false)
+async function publish(pl: Platform) {
+  if (!pl.publish_action) return
+  const ok = await confirm({ title: `Publish this clip on ${pl.label} now?`, description: 'It goes out as a Reel with the saved caption and hashtags.', confirmLabel: 'Publish', color: 'primary' })
+  if (ok) act(pl.publish_action, {}, false)
 }
 
 function go(to: string | null | undefined) {
@@ -289,11 +290,11 @@ const statusColor = computed(() => {
                   <template v-else>
                     <UAlert v-if="pl.state === 'failed'" color="error" variant="subtle" :description="`Last try failed: ${pl.error}`" />
                     <UButton
-                      v-if="pl.key === 'instagram' && post.instagram_ready"
-                      :label="pl.state === 'failed' ? 'Try again' : 'Publish to Instagram now'"
+                      v-if="pl.publish_action"
+                      :label="pl.state === 'failed' ? 'Try again' : `Publish to ${pl.label} now`"
                       icon="i-lucide-send"
-                      :loading="busy === 'ig_publish'"
-                      @click="publish"
+                      :loading="busy === pl.publish_action"
+                      @click="publish(pl)"
                     />
                     <div class="flex gap-2">
                       <UInput v-model="platformUrl[pl.key]" type="url" :placeholder="`${pl.label} link (optional)`" class="min-w-0 flex-1" />
