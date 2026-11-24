@@ -124,6 +124,7 @@ DEFAULTS: dict[str, Any] = {
         "width": 1080,
         "height": 1920,
         "max_fps": 60,
+        "max_file_mb": 95,  # video bitrate ceiling per clip so every file fits (Instagram refuses uploads over ~100 MB)
         "default_layout": "fullwidth_blur",
         "font": "Noto Sans",
         "font_size": 66,

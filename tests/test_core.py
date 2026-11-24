@@ -320,5 +320,19 @@ class FairQueueTest(unittest.TestCase):
         self.assertEqual(order, ["a1", "b1", "a2", "a3"])
 
 
+class RenderSizeTest(unittest.TestCase):
+    def test_bitrate_ceiling_keeps_every_clip_under_the_limit(self):
+        from streamclips import render
+
+        self.assertEqual(render.peak_kbps(30, 95), render.PEAK_KBPS)  # short clips keep the full ceiling
+        for dur in (45, 60, 65, 90, 120):
+            k = render.peak_kbps(dur, 95)
+            worst_mb = ((k + render.AUDIO_KBPS) * dur + k * 2) / 8000  # at the ceiling the whole time, plus the buffer
+            self.assertLess(worst_mb, 95, dur)
+        self.assertEqual(render.peak_kbps(60, 0), render.PEAK_KBPS)  # 0: no limit
+        self.assertIn("11240k", render._venc("h264_nvenc", render.peak_kbps(60, 95)))
+        self.assertIn("-maxrate", render._venc("libx264", 9000))
+
+
 if __name__ == "__main__":
     unittest.main()
