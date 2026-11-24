@@ -2,6 +2,7 @@
 
 import json
 import shutil
+import subprocess
 import tempfile
 import time
 import unittest
@@ -200,6 +201,29 @@ class DueTest(unittest.TestCase):
         self.assertEqual(instagram.due(rows, now, self.ICFG, 0)[0]["candidate_id"], "early")
         self.assertEqual(instagram.due(rows, now, dict(self.ICFG, auto_publish="all"), 0)[0]["candidate_id"], "auto")
         self.assertEqual(instagram.due(rows, now, self.ICFG, now.timestamp() - 60), (None, ""))  # too soon after the last
+
+
+class FitTest(unittest.TestCase):
+    def test_bitrate_keeps_the_file_under_the_limit(self):
+        self.assertEqual(instagram.fit_kbps(62.4, 95, 128, 10000), 10000)  # a minute fits at the cap
+        k = instagram.fit_kbps(180, 95, 128, 10000)  # three minutes: lower
+        self.assertLess((k + 128) * 180 / 8000, 95)
+        self.assertEqual(instagram.fit_kbps(3600, 95, 128, 10000), 1000)  # never below 1 Mbit/s
+
+    @unittest.skipUnless(shutil.which("ffmpeg") and shutil.which("ffprobe"), "needs ffmpeg")
+    def test_large_copy_is_reencoded_small_one_kept(self):
+        with tempfile.TemporaryDirectory() as d:
+            path = Path(d) / "ig.mp4"
+            subprocess.run(["ffmpeg", "-nostdin", "-v", "error", "-y", "-f", "lavfi", "-i", "testsrc2=size=360x640:rate=30",
+                            "-f", "lavfi", "-i", "sine=frequency=440", "-t", "4", "-c:v", "libx264", "-b:v", "8M",
+                            "-c:a", "aac", "-shortest", str(path)], check=True)
+            before = path.stat().st_size
+            self.assertFalse(instagram.fit(path, 50, 128))  # under the limit: untouched
+            self.assertEqual(path.stat().st_size, before)
+            limit = before / 1e6 * 0.6
+            self.assertTrue(instagram.fit(path, limit, 64, 10000))
+            self.assertLess(path.stat().st_size, limit * 1e6)
+            self.assertEqual(list(Path(d).iterdir()), [path])
 
 
 if __name__ == "__main__":
