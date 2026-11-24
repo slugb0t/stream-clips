@@ -159,6 +159,8 @@ def _ig(cfg, args) -> int:
                 tmp = Path(icfg["tmp_dir"]) / f"ig-dryrun-{args.candidate}.mp4"
                 try:
                     instagram.prepare(src, tmp, int(icfg["audio_kbps"]))
+                    instagram.fit(tmp, float(icfg.get("max_upload_mb") or 0), int(icfg["audio_kbps"]),
+                                  int(icfg.get("max_video_kbps") or 10000))
                     size = tmp.stat().st_size
                 finally:
                     tmp.unlink(missing_ok=True)

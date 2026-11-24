@@ -213,6 +213,42 @@ def prepare(src: Path, dst: Path, audio_kbps: int) -> Path:
     return dst
 
 
+def fit_kbps(duration_s: float, max_mb: float, audio_kbps: int, cap_kbps: int) -> int:
+    """Video bitrate that keeps a clip of this length under max_mb (decimal MB), 10% to spare."""
+    budget = max_mb * 8000 * 0.9 / max(float(duration_s), 1.0)
+    return int(max(1000, min(cap_kbps, budget - audio_kbps)))
+
+
+def fit(path: Path, max_mb: float, audio_kbps: int, cap_kbps: int = 10000) -> bool:
+    """Re-encode the upload copy smaller when it is over max_mb: Instagram's upload refuses files
+    over about 100 MB ("ProcessingFailedError"), which a 60 fps clip of a minute can be. Returns
+    True when it re-encoded."""
+    if not max_mb or path.stat().st_size <= max_mb * 1e6:
+        return False
+    pr = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", str(path)],
+                        capture_output=True, text=True, timeout=60)
+    try:
+        dur = float(pr.stdout.strip())
+    except ValueError:
+        raise InstagramError("could not read the video's length") from None
+    kbps = fit_kbps(dur, max_mb, audio_kbps, cap_kbps)
+    out = path.with_name(path.stem + ".fit.mp4")
+    cmd = ["ffmpeg", "-nostdin", "-hide_banner", "-v", "error", "-y", "-i", str(path), "-map", "0:v:0", "-map", "0:a:0?",
+           "-c:v", "libx264", "-preset", "veryfast", "-profile:v", "high", "-pix_fmt", "yuv420p",
+           "-b:v", f"{kbps}k", "-maxrate", f"{int(kbps * 1.25)}k", "-bufsize", f"{kbps * 2}k", "-g", "120",
+           "-c:a", "aac", "-b:a", f"{int(audio_kbps)}k", "-ar", "48000", "-ac", "2",
+           "-movflags", "+faststart", "-use_editlist", "0", str(out)]
+    r = subprocess.run(cmd, capture_output=True, text=True, timeout=900)
+    if r.returncode != 0 or not out.exists():
+        out.unlink(missing_ok=True)
+        raise InstagramError(f"could not make the video smaller: {r.stderr.strip()[-300:]}")
+    os.replace(out, path)
+    if path.stat().st_size > max_mb * 1e6:
+        raise InstagramError(f"the video is still over {max_mb:g} MB after re-encoding")
+    log.info("upload copy re-encoded at %d kbit/s to stay under %g MB", kbps, max_mb)
+    return True
+
+
 def post_text(row, login_: str, pcfg: dict) -> str:
     tags = json.loads(row["hashtags"] or "[]")[:HASHTAG_MAX]
     text = posts.compose(row["caption"] or "", tags, login_, pcfg)
@@ -277,6 +313,7 @@ def publish_post(conn, cfg, cid: str, by: str, client: Client | None = None, pre
             raise InstagramError("the clip's video file is missing")
         tmp.parent.mkdir(parents=True, exist_ok=True)
         prepare_fn(src, tmp, int(icfg["audio_kbps"]))
+        fit(tmp, float(icfg.get("max_upload_mb") or 0), int(icfg["audio_kbps"]), int(icfg.get("max_video_kbps") or 10000))
         container = client.create_reel(text, cover_offset_ms(clip_dir))
         client.upload(container, tmp)
         deadline = time.time() + float(icfg["process_timeout_s"])
