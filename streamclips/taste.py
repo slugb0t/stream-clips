@@ -170,7 +170,7 @@ def rescore(conn, cfg, login: str | None = None) -> int:
     traits = analytics.traits(conn, cfg)
     verdicts = posts.latest_verdicts(conn)
     sql = ("SELECT p.candidate_id, p.login, p.llm_score, c.peak_ratio, c.source, c.game_id, c.refined_start, "
-           "c.refined_end, c.clamp_start, c.clamp_end FROM posts p "
+           "c.refined_end, c.clamp_start, c.clamp_end, c.edited_dur FROM posts p "
            "JOIN candidates c ON c.id=p.candidate_id "
            "WHERE p.llm_score IS NOT NULL AND p.status IN ('draft','approved','auto_picked')")
     args: tuple = ()

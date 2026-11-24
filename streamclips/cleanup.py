@@ -10,7 +10,10 @@ hundred KB per clip), so pages, history and the taste signal keep working. Delet
   - drafts held back from the day's shortlist: after cleanup.held_after_h
   - never approved (drafts, no draft, deferred, failed): after cleanup.unreviewed_after_h
   - the source snippet and the re-render backup (portrait.prev.mp4), which are only needed to
-    render again: after cleanup.source_after_h, unless a story version is being rendered
+    render again: after cleanup.source_after_h, unless a story version is being rendered or the
+    post is approved or auto-picked (the clip editor can still switch its layout until Done)
+  - with the videos: the clip editor's original and other-layout copies and its filmstrip
+Clips whose edit is rendering are left alone until it is finished.
 Approved and auto-picked clips keep their videos until they are Done. Clips in a run's daily
 review set, and clips rated on the Review page, keep everything until the run ends plus
 cleanup.keep_review_set_days (ratings given on the Posts page do not keep a clip). Webcam
@@ -28,7 +31,7 @@ import shutil
 import time
 from pathlib import Path
 
-from . import db, publish
+from . import db, editor, publish
 
 log = logging.getLogger("clips.cleanup")
 
@@ -37,8 +40,9 @@ SOURCE = ("snippet.mp4", "portrait.prev.mp4")
 
 
 def video_files(preset: str) -> list[str]:
-    prefix = "" if preset == "short" else f"{preset}_"
-    return [f"{prefix}portrait.mp4", f"{prefix}portrait_clean.mp4"]
+    if preset != "short":
+        return [f"{preset}_portrait.mp4", f"{preset}_portrait_clean.mp4"]
+    return ["portrait.mp4", "portrait_clean.mp4", *editor.EXTRA_FILES]
 
 
 def plan(c: dict, now: float, ccfg: dict, protected: bool = False, child_busy: bool = False) -> tuple[list[str], str | None]:
@@ -79,7 +83,7 @@ def plan(c: dict, now: float, ccfg: dict, protected: bool = False, child_busy: b
         after = float(ccfg.get("held_after_h", ccfg["unreviewed_after_h"]) if held else ccfg["unreviewed_after_h"])
         if now - born >= after * h:
             return full, "held_back" if held else "unreviewed"
-    if now - born >= float(ccfg["source_after_h"]) * h:
+    if now - born >= float(ccfg["source_after_h"]) * h and ps not in ("approved", "auto_picked"):
         return source, None
     return [], None
 
@@ -164,7 +168,7 @@ def run(conn, cfg, dry_run: bool = False, now: float | None = None) -> dict:
     ccfg = cfg["cleanup"]
     now = now or time.time()
     root = (Path(cfg["paths"]["media_root"]) / "candidates").resolve()
-    protected = _protected(conn, ccfg, now)
+    protected = _protected(conn, ccfg, now) | editor.pending_ids(conn)
     busy = {r[0] for r in conn.execute(
         f"SELECT parent_id FROM candidates WHERE parent_id IS NOT NULL AND status IN ({','.join('?' * len(IN_FLIGHT))})",
         IN_FLIGHT)}
@@ -265,7 +269,7 @@ def purge_now(conn, cfg, cid: str, reason: str) -> int:
     c = rows[0]
     root = (Path(cfg["paths"]["media_root"]) / "candidates").resolve()
     now = time.time()
-    if c["id"] in _protected(conn, cfg["cleanup"], now) or not _inside(root, Path(c["dir"])):
+    if c["id"] in _protected(conn, cfg["cleanup"], now) | editor.pending_ids(conn) or not _inside(root, Path(c["dir"])):
         return 0
     if c.get("p_status") in publish.PLANNED and publish.pending(cfg, _post_view(c), now):
         return 0  # Instagram or Facebook still posts it; run() cleans up after that

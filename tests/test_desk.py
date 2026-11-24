@@ -127,7 +127,8 @@ class CleanupTest(unittest.TestCase):
         return base
 
     def test_policy(self):
-        full = ["portrait.mp4", "portrait_clean.mp4", "snippet.mp4", "portrait.prev.mp4"]
+        full = ["portrait.mp4", "portrait_clean.mp4", "portrait.orig.mp4", "portrait_clean.orig.mp4", "portrait.layout.mp4",
+                "portrait_clean.layout.mp4", "filmstrip.jpg", "snippet.mp4", "portrait.prev.mp4"]  # with the editor's copies
         src = ["snippet.mp4", "portrait.prev.mp4"]
         plan = cleanup.plan
         self.assertEqual(plan(self.c(p_status="posted", p_status_at=10, p_posted='{"done": {}}'), 11, self.CC), (full, "done"))
@@ -135,16 +136,16 @@ class CleanupTest(unittest.TestCase):
         self.assertEqual(plan(self.c(p_status="rejected", p_status_at=0), 1.1 * H, self.CC), (full, "rejected"))
         self.assertEqual(plan(self.c(p_status="draft", held=True), 23 * H, self.CC), ([], None))
         self.assertEqual(plan(self.c(p_status="draft", held=True), 25 * H, self.CC), (full, "held_back"))
-        self.assertEqual(plan(self.c(p_status="approved", held=True), 500 * H, self.CC), (src, None))
+        self.assertEqual(plan(self.c(p_status="approved", held=True), 500 * H, self.CC), ([], None))
         self.assertEqual(plan(self.c(p_status="draft", held=True), 900 * H, self.CC, protected=True), ([], None))
-        self.assertEqual(plan(self.c(p_status="approved"), 500 * H, self.CC), (src, None))  # video kept until Done
+        self.assertEqual(plan(self.c(p_status="approved"), 500 * H, self.CC), ([], None))  # video and source kept until Done
         self.assertEqual(plan(self.c(p_status="draft"), 30 * H, self.CC), (src, None))
         self.assertEqual(plan(self.c(p_status="draft"), 73 * H, self.CC), (full, "unreviewed"))
         self.assertEqual(plan(self.c(status="deferred"), 73 * H, self.CC), (full, "unreviewed"))
         self.assertEqual(plan(self.c(status="queued"), 900 * H, self.CC), ([], None))
         self.assertEqual(plan(self.c(p_status="draft"), 900 * H, self.CC, protected=True), ([], None))
         self.assertEqual(plan(self.c(p_status="draft"), 73 * H, self.CC, child_busy=True),
-                         (["portrait.mp4", "portrait_clean.mp4"], "unreviewed"))  # story render still needs the snippet
+                         (full[:-2], "unreviewed"))  # story render still needs the snippet
         self.assertEqual(plan(self.c(preset="story"), 73 * H, self.CC),
                          (["story_portrait.mp4", "story_portrait_clean.mp4"], "unreviewed"))
 
