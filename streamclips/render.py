@@ -6,7 +6,7 @@ import time
 from pathlib import Path
 
 from .caption_style import FONT_DIR
-from .media import run_ffmpeg
+from .media import probe, run_ffmpeg
 
 LAYOUTS = ("fullwidth_blur", "fullwidth_zoom", "center_crop", "gameplay_facecam")
 
@@ -105,6 +105,56 @@ def render(snippet: Path, ss: float, dur: float, rcfg: dict, ass_path: Path, out
         except RuntimeError as exc:
             last_err = exc
     raise RuntimeError(f"render failed with all encoders: {last_err}")
+
+
+def cut(src: Path, segments: list[list[float]], ass_path: Path, out_cap: Path, out_clean: Path, rcfg: dict) -> dict:
+    """The kept parts of a rendered clip without captions (`src`), joined, as the clean video and
+    with captions burned in from `ass_path` (clip editor). Times are seconds of `src`."""
+    has_audio = any(st.get("codec_type") == "audio" for st in probe(src).get("streams", []))
+    parts, ins = [], ""
+    for i, (a, b) in enumerate(segments):
+        parts.append(f"[0:v]trim=start={a:.3f}:end={b:.3f},setpts=PTS-STARTPTS[v{i}]")
+        ins += f"[v{i}]"
+        if has_audio:
+            parts.append(f"[0:a]atrim=start={a:.3f}:end={b:.3f},asetpts=PTS-STARTPTS[a{i}]")
+            ins += f"[a{i}]"
+    n = len(segments)
+    graph = ";".join(parts) + f";{ins}concat=n={n}:v=1:a={int(has_audio)}[cv]" + ("[ca]" if has_audio else "")
+    graph += f";[cv]split=2[clean][ci];[ci]ass=filename={ass_path}:fontsdir={FONT_DIR}[cap]"
+    if has_audio:
+        graph += ";[ca]asplit=2[aa][ab]"
+    dur = sum(b - a for a, b in segments)
+    kbps = peak_kbps(dur, rcfg.get("max_file_mb"))
+    t0 = time.time()
+    tmp_cap, tmp_clean = out_cap.with_suffix(".tmp.mp4"), out_clean.with_suffix(".tmp.mp4")
+    last_err = None
+    for enc in (rcfg["encoder"], rcfg["fallback_encoder"]):
+        try:
+            run_ffmpeg(["-i", str(src), "-filter_complex", graph,
+                        "-map", "[cap]", *(["-map", "[aa]"] if has_audio else []), *_venc(enc, kbps), *AENC,
+                        "-movflags", "+faststart", str(tmp_cap),
+                        "-map", "[clean]", *(["-map", "[ab]"] if has_audio else []), *_venc(enc, kbps), *AENC,
+                        "-movflags", "+faststart", str(tmp_clean)])
+            tmp_cap.replace(out_cap)
+            tmp_clean.replace(out_clean)
+            return {"encoder": enc, "render_s": round(time.time() - t0, 2), "peak_kbps": kbps, "duration_s": round(dur, 3)}
+        except RuntimeError as exc:
+            last_err = exc
+    tmp_cap.unlink(missing_ok=True)
+    tmp_clean.unlink(missing_ok=True)
+    raise RuntimeError(f"cut failed with all encoders: {last_err}")
+
+
+def filmstrip(video: Path, dur: float, out: Path, n: int = 10, width: int = 72) -> None:
+    """n frames side by side, evenly over the clip, for the editor's timeline."""
+    args = []
+    for i in range(n):
+        args += ["-ss", f"{(i + 0.5) * dur / n:.3f}", "-i", str(video)]
+    graph = ";".join(f"[{i}:v]scale={width}:-2:out_range=pc,format=yuvj420p,setsar=1[f{i}]" for i in range(n))
+    graph += ";" + "".join(f"[f{i}]" for i in range(n)) + f"hstack=inputs={n}[out]"
+    tmp = out.with_name(out.stem + ".tmp.jpg")
+    run_ffmpeg([*args, "-filter_complex", graph, "-map", "[out]", "-frames:v", "1", "-q:v", "6", str(tmp)], timeout=120)
+    tmp.replace(out)
 
 
 # JPEG needs full-range YUV. Some streams do not tag their colour range, and ffmpeg 7 then
