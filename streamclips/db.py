@@ -228,6 +228,11 @@ CREATE INDEX IF NOT EXISTS scout_clips_login ON scout_clips(login, created_at);
 CREATE TABLE IF NOT EXISTS scout_users (login TEXT PRIMARY KEY, user_id TEXT, name TEXT, image TEXT, type TEXT,
                                         fetched_at REAL);
 CREATE TABLE IF NOT EXISTS scout_hidden (login TEXT PRIMARY KEY, at REAL, by TEXT);
+-- the clip editor (editor.py): the requested edit, and the one the clip's files hold (applied)
+CREATE TABLE IF NOT EXISTS clip_edits (
+  candidate_id TEXT PRIMARY KEY, state TEXT, edit TEXT, applied TEXT, base_layout TEXT, info TEXT, error TEXT,
+  requested_at REAL, done_at REAL, by TEXT
+);
 """
 
 # Columns added after the first release: (table, column, type). Added in place, never dropped.
@@ -245,6 +250,7 @@ COLUMNS = (
     ("channels", "removed_at", "REAL"),  # taken off the watch list; their content is purged by the monitor
     ("channels", "purged_at", "REAL"),  # when that purge finished
     ("posts", "planned_as", "TEXT"),  # approved or auto_picked before it became posted (publish.py: automatic posting)
+    ("candidates", "edited_dur", "REAL"),  # length after the owner's edit on the site (editor.py); NULL: as rendered
 )
 
 

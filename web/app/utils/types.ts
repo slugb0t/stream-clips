@@ -78,6 +78,47 @@ export interface PostDetail extends PostItem {
   status_by_label: string
   held: boolean
   results: ClipResults | null
+  edit: EditSummary | null
+  can_edit: boolean
+}
+
+/** A clip edited on the site (editor.py), as the clip page shows it. */
+export interface EditSummary {
+  state: string | null
+  error: string | null
+  duration_s: number | null
+  original_s: number
+}
+
+/** The clip editor page (GET /api/edit/<id>). */
+export interface ClipEdit {
+  id: string
+  login: string
+  page: string
+  duration: number
+  fps: number
+  min_len: number
+  max_segments: number
+  max_mb: number | null
+  blocked: string
+  state: string | null
+  error: string | null
+  edited_dur: number | null
+  edit: { segments: [number, number][], texts: Record<string, string>, layout: string | null }
+  base_url?: string
+  base_layout?: string
+  filmstrip_url?: string
+  mb_per_s?: number | null
+  lines?: { i: number, start: number, end: number, text: string, original: string }[]
+  layout_now?: { key: string, label: string }
+  layouts?: { key: string, label: string, ok: boolean, why: string, shown: boolean }[]
+  posted_on?: string[]
+}
+
+export interface ClipEditResult {
+  ok: boolean
+  message: string
+  edit: ClipEdit | null
 }
 
 /** One entry of a clip's numbers on one platform (analytics.py). */

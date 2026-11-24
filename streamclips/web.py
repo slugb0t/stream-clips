@@ -107,13 +107,20 @@ class App:
             return "-"
         return datetime.fromtimestamp(t, self.tz).strftime(fmt)
 
-    def media_url(self, path: str | Path) -> str:
+    def media_url(self, path: str | Path, version: bool = False) -> str:
+        """/media/ link; with `version`, "?v=<modified time>" so a file edited in place is fetched again."""
         p = Path(path).resolve()
         try:
             rel = p.relative_to(self.media_root)
         except ValueError:
             return "#"
-        return "/media/" + urllib.parse.quote(str(rel).replace(os.sep, "/"))
+        url = "/media/" + urllib.parse.quote(str(rel).replace(os.sep, "/"))
+        if version:
+            try:
+                url += f"?v={int(p.stat().st_mtime)}"
+            except OSError:
+                pass
+        return url
 
 
 def page(title: str, body: str, nav: str = "") -> bytes:

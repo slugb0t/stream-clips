@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import type { Platform, PostActionResult, PostDetail, StatSnap } from '~/utils/types'
-import { ago, compact, composeText, dayTime, errorText, filterQuery, loginOf } from '~/utils/text'
+import { ago, compact, composeText, dayTime, errorText, filterQuery, loginOf, withDownload } from '~/utils/text'
 
 // One clip on the post desk: watch it, pick or write the caption, judge it, approve or reject.
 // Approve, Reject and Done move on to the next clip of the list you came from.
@@ -171,6 +171,17 @@ function engage(s: StatSnap) {
   return `${(100 * s.engagement).toFixed(1)}% engaged`
 }
 
+// Edited on the site (the editor page): the video above is the edited one.
+const editNote = computed(() => {
+  const e = post.value?.edit
+  if (!e) return ''
+  if (['queued', 'rendering'].includes(e.state ?? '')) return 'An edit is rendering; refresh in a moment.'
+  if (['undo', 'undoing'].includes(e.state ?? '')) return 'Going back to the original; refresh in a moment.'
+  const was = e.duration_s ? `Edited: ${e.duration_s.toFixed(1)} s (was ${e.original_s.toFixed(1)} s)` : ''
+  if (e.state === 'failed') return `The last edit did not render: ${e.error ?? 'error'}${was ? `. ${was}` : ''}`
+  return was
+})
+
 const statusColor = computed(() => {
   const s = post.value?.status
   return s === 'approved' || s === 'auto_picked' ? 'success' : s === 'posted' ? 'primary' : s === 'rejected' ? 'error' : 'neutral'
@@ -206,10 +217,14 @@ const statusColor = computed(() => {
             <ClipVideo :src="post.video_url" :poster="post.thumb_url" />
             <div class="flex flex-wrap justify-center gap-2">
               <UButton v-if="canShareFiles" icon="i-lucide-share-2" :label="sharing ? 'Preparing...' : 'Share video'" :loading="!!sharing" color="neutral" variant="soft" size="sm" @click="shareVideo(post.video_url, post.download_name)" />
-              <UButton :to="`${post.video_url}?download=1`" external icon="i-lucide-download" label="Download" color="neutral" variant="soft" size="sm" />
-              <UButton :to="`${post.clean_url}?download=1`" external icon="i-lucide-captions-off" label="No captions" color="neutral" variant="soft" size="sm" />
+              <UButton :to="withDownload(post.video_url)" external icon="i-lucide-download" label="Download" color="neutral" variant="soft" size="sm" />
+              <UButton :to="withDownload(post.clean_url)" external icon="i-lucide-captions-off" label="No captions" color="neutral" variant="soft" size="sm" />
+              <UButton v-if="post.can_edit" :to="`/edit/${encodeURIComponent(post.id)}`" icon="i-lucide-scissors" label="Edit video" color="neutral" variant="soft" size="sm" />
               <UButton :to="`/c/${encodeURIComponent(post.id)}`" icon="i-lucide-clipboard-check" label="Clip review" color="neutral" variant="ghost" size="sm" />
             </div>
+            <p v-if="editNote" class="text-center text-xs" :class="post.edit?.state === 'failed' ? 'text-error' : 'text-muted'">
+              {{ editNote }}
+            </p>
           </template>
           <div v-else class="space-y-2 text-center">
             <img :src="post.thumb_url" alt="" class="mx-auto w-48 rounded-xl opacity-70">

@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import type { Candidate } from '~/utils/types'
-import { ago, dayTime, errorText, loginOf } from '~/utils/text'
+import { ago, dayTime, errorText, loginOf, withDownload } from '~/utils/text'
 
 // The pilot's clip review: watch, tick what is good or bad, rate; then the next (older) clip.
 definePageMeta({ detail: true })
@@ -87,8 +87,8 @@ useClipNav(page, {
             <ClipVideo :src="cand.files.video" :poster="cand.files.thumb" />
             <div class="flex flex-wrap justify-center gap-1.5">
               <UButton v-if="cand.has_post" :to="`/p/${encodeURIComponent(cand.id)}`" icon="i-lucide-clapperboard" label="Open in Posts" color="primary" variant="soft" size="sm" />
-              <UButton :to="`${cand.files.video}?download=1`" external icon="i-lucide-download" label="Captioned" color="neutral" variant="soft" size="sm" />
-              <UButton :to="`${cand.files.clean}?download=1`" external icon="i-lucide-download" label="Clean" color="neutral" variant="soft" size="sm" />
+              <UButton :to="withDownload(cand.files.video)" external icon="i-lucide-download" label="Captioned" color="neutral" variant="soft" size="sm" />
+              <UButton :to="withDownload(cand.files.clean)" external icon="i-lucide-download" label="Clean" color="neutral" variant="soft" size="sm" />
               <UButton :to="cand.files.srt" target="_blank" external label="SRT" color="neutral" variant="ghost" size="sm" />
               <UButton :to="cand.files.post_text" target="_blank" external label="Post text" color="neutral" variant="ghost" size="sm" />
               <UButton :to="cand.files.snippet" target="_blank" external label="Source snippet" color="neutral" variant="ghost" size="sm" />

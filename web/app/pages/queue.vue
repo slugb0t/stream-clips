@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import type { Queue } from '~/utils/types'
-import { dayLabel } from '~/utils/text'
+import { dayLabel, withDownload } from '~/utils/text'
 
 // The posting plan: copy the text, share or download the video, post it, then press Done.
 const api = useApi()
@@ -89,7 +89,7 @@ async function doneTicked() {
                 <div class="flex flex-wrap gap-1.5">
                   <UButton icon="i-lucide-copy" label="Copy text" color="neutral" variant="soft" size="sm" @click="copy(it.text)" />
                   <UButton v-if="canShareFiles" icon="i-lucide-share-2" :label="sharing === it.video ? 'Preparing...' : 'Share'" :loading="sharing === it.video" color="neutral" variant="soft" size="sm" @click="shareVideo(it.video, it.download_name)" />
-                  <UButton :to="`${it.video}?download=1`" external icon="i-lucide-download" color="neutral" variant="soft" size="sm" square aria-label="Download" />
+                  <UButton :to="withDownload(it.video)" external icon="i-lucide-download" color="neutral" variant="soft" size="sm" square aria-label="Download" />
                   <UButton icon="i-lucide-circle-check" label="Done" size="sm" :loading="busy === it.id" @click="doneOne(it.id)" />
                 </div>
               </div>

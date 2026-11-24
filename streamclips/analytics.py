@@ -326,7 +326,14 @@ def scores(snaps: dict[tuple[str, str], dict], views_weight: float, durations: d
 
 
 def clip_len(r) -> float:
-    """A clip's length in seconds from its candidates row (as postdesk._dur)."""
+    """A clip's length in seconds from its candidates row (as postdesk._dur): after the owner's
+    edit on the site when there is one (editor.py), so it is the length that was posted."""
+    try:
+        edited = r["edited_dur"]
+    except (KeyError, IndexError):
+        edited = None
+    if edited:
+        return float(edited)
     return float((r["refined_end"] or r["clamp_end"] or 0) - (r["refined_start"] or r["clamp_start"] or 0))
 
 
@@ -335,7 +342,7 @@ def durations(conn, ids) -> dict[str, float]:
     out: dict[str, float] = {}
     for i in range(0, len(ids), 500):
         part = ids[i:i + 500]
-        for r in conn.execute(f"SELECT id, refined_start, refined_end, clamp_start, clamp_end FROM candidates "
+        for r in conn.execute(f"SELECT id, refined_start, refined_end, clamp_start, clamp_end, edited_dur FROM candidates "
                               f"WHERE id IN ({','.join('?' * len(part))})", part):
             out[r["id"]] = clip_len(r)
     return out

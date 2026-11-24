@@ -24,7 +24,7 @@ SORTS = [("score", "Best score"), ("new", "Newest"), ("chat", "Chat spike"), ("c
          ("rating", "Model rating"), ("short", "Shortest")]
 ORDER = {"score": "COALESCE(p.score,-1) DESC, c.media_onset DESC", "new": "c.media_onset DESC",
          "chat": "c.peak_ratio DESC", "chatters": "c.peak_unique DESC", "rating": "COALESCE(p.llm_score,-1) DESC, p.score DESC",
-         "short": "(c.refined_end - c.refined_start) ASC"}
+         "short": "COALESCE(c.edited_dur, c.refined_end - c.refined_start) ASC"}
 STATUS_LABEL = {"draft": "draft", "drafting": "drafting", "regen": "redrafting", "approved": "approved",
                 "auto_picked": "auto-picked", "posted": "posted", "rejected": "rejected", None: "no draft"}
 
@@ -92,13 +92,14 @@ def _jl(s, default):
 
 
 def _dur(c) -> float:
-    return (c["refined_end"] or c["clamp_end"] or 0) - (c["refined_start"] or c["clamp_start"] or 0)
+    return analytics.clip_len(c)
 
 
 def _files(app, c) -> dict:
+    """Media links with the file's version, so a phone never shows an edited clip's old video."""
     d = Path(c["dir"])
-    return {"video": app.media_url(d / "portrait.mp4"), "clean": app.media_url(d / "portrait_clean.mp4"),
-            "thumb": app.media_url(d / "thumb.jpg"), "name": f"{c['login']}-{c['id'].rsplit('-', 1)[-1]}.mp4"}
+    return {"video": app.media_url(d / "portrait.mp4", True), "clean": app.media_url(d / "portrait_clean.mp4", True),
+            "thumb": app.media_url(d / "thumb.jpg", True), "name": f"{c['login']}-{c['id'].rsplit('-', 1)[-1]}.mp4"}
 
 
 def _ago(t: float | None) -> str:

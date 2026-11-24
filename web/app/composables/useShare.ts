@@ -1,3 +1,5 @@
+import { withDownload } from '~/utils/text'
+
 /** Copy text and share or download a clip's video (from the phone's share sheet when it can). */
 export function useShare() {
   const toast = useToast()
@@ -37,7 +39,7 @@ export function useShare() {
     } finally {
       sharing.value = null
     }
-    window.location.href = `${url}?download=1`
+    window.location.href = withDownload(url)
   }
 
   return { copy, shareVideo, canShareFiles, sharing }

@@ -427,7 +427,8 @@ def reconcile(conn, cfg, new: dict) -> int:
     rows = conn.execute(
         "SELECT c.* FROM candidates c LEFT JOIN posts p ON p.candidate_id=c.id WHERE c.login=? AND c.stream_id=? "
         "AND c.status='ready' AND c.preset='short' AND c.purged_at IS NULL AND c.media_onset>? AND c.created_at>? "
-        "AND (p.status IS NULL OR p.status='draft') ORDER BY c.media_onset DESC",
+        "AND (p.status IS NULL OR p.status='draft') AND c.id NOT IN (SELECT candidate_id FROM clip_edits) "
+        "ORDER BY c.media_onset DESC",
         (new["login"], new["stream_id"], since, time.time() - float(lc["reconcile_h"]) * 3600)).fetchall()
     n = 0
     for c in rows:

@@ -169,9 +169,11 @@ def step(conn, cfg, key: str, state: dict, publish_fn) -> bool:
     pcfg = cfg[key]
     if not ready(cfg, key):
         return False
+    # a clip whose edit is still rendering waits for it (editor.py)
     rows = [dict(r) for r in conn.execute(
         f"SELECT candidate_id, status, planned_as, plan_day, slot, posted FROM posts WHERE status IN "
-        f"({','.join('?' * len(PLANNED))})", PLANNED)]
+        f"({','.join('?' * len(PLANNED))}) AND candidate_id NOT IN (SELECT candidate_id FROM clip_edits WHERE state IN "
+        f"('queued','rendering','undo','undoing'))", PLANNED)]
     now = datetime.now(ZoneInfo(cfg["run"]["timezone"]))
     last_auto = float(db.meta_get(conn, f"{key}_last_auto", 0) or 0)
     row, why = due(rows, now, pcfg, last_auto, key)

@@ -18,9 +18,9 @@ import time
 from datetime import datetime
 from pathlib import Path
 
-from . import caption_style, caption_text, db, eligibility, layout, media, render, speaker, taste, topclips, watch
+from . import caption_text, db, editor, eligibility, layout, media, render, speaker, taste, topclips, watch
 from .asr import ASR
-from .captions import build_cues, write_ass, write_srt
+from .captions import write_files
 from .config import Config
 
 log = logging.getLogger("clips.worker")
@@ -52,6 +52,7 @@ class Worker:
             "WHERE status='processing'").rowcount
         if n:
             db.event(self.conn, "worker_recovered", detail={"requeued": n})
+        editor.recover(self.conn)
 
     def run(self) -> None:
         db.event(self.conn, "service_start", detail="worker")
@@ -61,8 +62,8 @@ class Worker:
             try:
                 self.promote()
                 busy = self.extract_one() or busy
-                if not busy:
-                    busy = self.process_one()
+                if not busy:  # the owner's edits on the site go before new clips
+                    busy = editor.step(self.conn, self.cfg) or self.process_one()
                 if time.time() - self.last_eval_check > 300:
                     self.last_eval_check = time.time()
                     self.sample_eval()
@@ -255,6 +256,7 @@ class Worker:
         c = self.cfg["clip"]
         cdir = Path(cand["dir"])
         cdir.mkdir(parents=True, exist_ok=True)
+        editor.forget(self.conn, cand)  # rendered again from scratch: an earlier edit goes with it
         snippet = self._snippet_for(cand)
         work = self.work_root / cand["id"]
         work.mkdir(parents=True, exist_ok=True)
@@ -307,24 +309,12 @@ class Worker:
         prefix = "" if cand["preset"] == "short" else f"{cand['preset']}_"
         cap_words, speaker_info = self._streamer_words(cand, snippet, words, r_s, r_e, rcfg, cdir, prefix)
         cap_words = caption_text.clean_words(cap_words, rcfg)  # lingo fixes, masked profanity
-        cues = build_cues(cap_words, r_s, r_e, rcfg["caption_max_words"], rcfg["caption_max_chars"],
-                          rcfg["caption_max_dur_s"])
-        geo = render.layout_geometry(rcfg)
         srt = cdir / f"{prefix}captions.srt"
         ass = work / "captions.ass"
-        write_srt(cues, srt)
-        style = rcfg.get("caption_style", "classic")
-        if style in caption_style.STYLES:
-            pages = caption_style.build_pages(cap_words, r_s, r_e, caption_style.STYLES[style])
-            badge = ("twitch.tv/", cand["login"]) if rcfg["credit"] else None
-            caption_style.write_ass(pages, ass, rcfg["width"], rcfg["height"], style,
-                                    geo.get("styled_caption_y", geo["caption_y"]), badge, geo["badge_y"], dur)
-        else:
-            style = "classic"
-            credit = f"twitch.tv/{cand['login']}" if rcfg["credit"] else None
-            write_ass(cues, ass, rcfg["width"], rcfg["height"], rcfg["font"], rcfg["font_size"], geo["caption_y"],
-                      credit, geo["credit_y"], dur, rcfg["caption_uppercase"])
+        style = write_files(cap_words, r_s, r_e, rcfg, rcfg.get("caption_style", "classic"), cand["login"], ass, srt)
         shutil.copy(ass, cdir / f"{prefix}captions.ass")
+        # The exact caption words in clip time, for the clip editor (editor.py)
+        editor.save_words(cdir, prefix, cap_words, r_s, r_e, style)
         info = media.probe(snippet)
         fps = 30.0
         for st in info.get("streams", []):

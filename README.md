@@ -179,6 +179,29 @@ off by default.
   every request and stalls the server inside the service's memory limit. Set `llm.url` to use a
   shared OpenAI-compatible server instead.
 
+### Editing a clip
+
+**Edit video** on the clip page opens the editor (`/edit/<id>`), so the video the app holds is
+the one that gets posted, and Results and steering use the posted length:
+
+- **Trim** the start and end, **Cut** out dead parts (up to 11), fix misheard words in the
+  **Captions** (a line keeps its word timing when the word count stays; new words get the
+  channel's lingo fixes and profanity masking), and switch the **Layout** between webcam on top
+  and the whole stream (rendered again from the source snippet, which clean-up keeps for
+  approved and auto-picked posts until Done; no new speech recognition).
+- The preview skips the removed parts; keys on a computer: Space, I/O (start/end), C (cut),
+  arrows (0.1 s, with Shift 1 s).
+- **Save** queues the edit; the worker renders it before new clips (about half a minute, a
+  minute and a half with a layout switch) with the same size ceiling as new clips. Every edit
+  starts from the clip as first rendered (kept as `portrait.orig.mp4` and friends), so
+  changing or **Undo edits** loses nothing. The captioned and caption-free videos, captions,
+  thumbnail (at the chat peak) and `evidence.json` follow the edit; `candidates.edited_dur` is
+  the new length.
+- Edits wait while the clip is being published, and publishing waits for an edit that is
+  rendering. A post already on a platform keeps its video there. Rendering the clip again
+  from scratch (a layout re-check, `clips rerender`) drops the edit; clips with an edit are not
+  re-checked by the layout reconcile.
+
 ## Results
 
 How posted clips did, entered on the site, steers what gets clipped (`analytics.py`).
@@ -324,7 +347,9 @@ from outside. Without a `webui/` folder (a Python-only checkout) `/` shows the c
   thumbnail, captions, transcript, chat excerpt and post text stay. Done: at once. Posted by
   the app: after `posted_after_h`. Rejected: after `rejected_after_h` (1 h; learning uses the
   tags, notes and transcript, which stay). Held back from the day's shortlist: after
-  `held_after_h` (24 h). Never approved: after `unreviewed_after_h`. The source snippet and re-render backup: after `source_after_h`.
+  `held_after_h` (24 h). Never approved: after `unreviewed_after_h`. The source snippet and re-render backup: after `source_after_h`,
+  except for approved and auto-picked posts (the editor can switch their layout until Done). The
+  editor's copies go with the videos, and a clip whose edit is rendering is left alone.
   Approved and auto-picked clips keep their videos until Done. A run's daily review set and
   clips rated on Pilot review keep everything until the run ends plus
   `keep_review_set_days`. Webcam measurement frames go after `layout.keep_days`, except

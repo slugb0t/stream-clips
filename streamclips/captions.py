@@ -95,3 +95,28 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
     if credit:
         lines.append(f"Dialogue: 0,{_ass_time(0)},{_ass_time(duration)},Credit,,0,0,0,,{{\\pos({cx},{credit_y})}}{_ass_escape(credit)}")
     path.write_text(head + "\n".join(lines) + "\n", encoding="utf-8")
+
+
+def write_files(words: list[dict], clip_start: float, clip_end: float, rcfg: dict, style: str, login: str,
+                ass_path: Path, srt_path: Path) -> str:
+    """The clip's caption files: SRT cues, and the burned-in ASS in the caption style (animated
+    styles: caption_style.py; anything else: classic cues). `words` in snippet time (or clip time
+    with clip_start 0). Returns the style written."""
+    from . import caption_style
+    from .render import layout_geometry
+
+    cues = build_cues(words, clip_start, clip_end, rcfg["caption_max_words"], rcfg["caption_max_chars"],
+                      rcfg["caption_max_dur_s"])
+    geo = layout_geometry(rcfg)
+    dur = clip_end - clip_start
+    write_srt(cues, srt_path)
+    if style in caption_style.STYLES:
+        pages = caption_style.build_pages(words, clip_start, clip_end, caption_style.STYLES[style])
+        badge = ("twitch.tv/", login) if rcfg["credit"] else None
+        caption_style.write_ass(pages, ass_path, rcfg["width"], rcfg["height"], style,
+                                geo.get("styled_caption_y", geo["caption_y"]), badge, geo["badge_y"], dur)
+        return style
+    credit = f"twitch.tv/{login}" if rcfg["credit"] else None
+    write_ass(cues, ass_path, rcfg["width"], rcfg["height"], rcfg["font"], rcfg["font_size"], geo["caption_y"],
+              credit, geo["credit_y"], dur, rcfg["caption_uppercase"])
+    return "classic"
