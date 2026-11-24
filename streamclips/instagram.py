@@ -124,22 +124,41 @@ class Client:
         return str(b["id"])
 
     def upload(self, container: str, path: Path) -> None:
+        """Send the video to the container. Instagram works on the file before it answers; when
+        that takes longer than about 30 s it answers ProcessingFailedError, but carries on, so
+        sending again to the same container finishes in seconds. A new container would start
+        over (and usually fail the same way)."""
         size = path.stat().st_size
-        t0 = time.time()
+        url = f"{self.c['rupload']}/{self.c['api_version']}/{container}"
+        auth = {"Authorization": f"OAuth {self.token}"}
+        tries = max(1, int(self.c.get("upload_tries") or 1))
+        for n in range(1, tries + 1):
+            off = self._uploaded(url, auth, size) if n > 1 else 0
+            t0 = time.time()
+            try:
+                with open(path, "rb") as fh:
+                    fh.seek(off)
+                    b = self._call("POST", url, data=fh, headers={**auth, "offset": str(off), "file_size": str(size)},
+                                   timeout=float(self.c["upload_timeout_s"]))
+            except InstagramError as exc:
+                if "ProcessingFailedError" not in str(exc) or n == tries:
+                    raise InstagramError(f"{exc} (upload try {n} of {tries})") from None
+                log.warning("Instagram answered ProcessingFailedError after %.0f s (try %d of %d); sending again",
+                            time.time() - t0, n, tries)
+                time.sleep(float(self.c.get("upload_retry_s") or 0))
+                continue
+            if b.get("success") is False:
+                raise InstagramError(f"upload refused: {self._scrub(b.get('message', ''))}")
+            log.info("uploaded %.1f MB to Instagram in %.1f s (try %d)", size / 1e6, time.time() - t0, n)
+            return
+
+    def _uploaded(self, url: str, auth: dict, size: int) -> int:
+        """Bytes Instagram already holds for this container (0 when it cannot say)."""
         try:
-            with open(path, "rb") as fh:
-                b = self._call("POST", f"{self.c['rupload']}/{self.c['api_version']}/{container}", data=fh,
-                               headers={"Authorization": f"OAuth {self.token}", "offset": "0", "file_size": str(size)},
-                               timeout=float(self.c["upload_timeout_s"]))
-        except InstagramError as exc:
-            took = time.time() - t0
-            if "ProcessingFailedError" in str(exc) and took > 25:
-                raise InstagramError(f"{exc}; the upload took {took:.0f} s ({size / 1e6:.0f} MB) and Instagram stops "
-                                     f"uploads after about 35 s: lower instagram.max_upload_mb") from None
-            raise
-        log.info("uploaded %.1f MB to Instagram in %.1f s", size / 1e6, time.time() - t0)
-        if b.get("success") is False:
-            raise InstagramError(f"upload refused: {self._scrub(b.get('message', ''))}")
+            off = int(self._call("GET", url, headers=auth).get("offset") or 0)
+        except (InstagramError, TypeError, ValueError):
+            return 0
+        return off if 0 <= off < size else 0
 
     def status(self, container: str) -> tuple[str, str]:
         b = self._call("GET", self._url(container), params={"fields": "status_code,status"})
@@ -229,10 +248,8 @@ def fit_kbps(duration_s: float, max_mb: float, audio_kbps: int, cap_kbps: int) -
 
 
 def fit(path: Path, max_mb: float, audio_kbps: int, cap_kbps: int = 10000) -> bool:
-    """Re-encode the upload copy smaller when it is over max_mb. Instagram's upload stops after
-    about 35 s ("ProcessingFailedError", whatever the size: a 40 MB file sent slowly fails the
-    same way), so the copy has to upload well within that over this connection. Returns True
-    when it re-encoded."""
+    """Re-encode the upload copy smaller when it is over max_mb (older clips rendered before
+    render.max_file_mb). Returns True when it re-encoded."""
     if not max_mb or path.stat().st_size <= max_mb * 1e6:
         return False
     pr = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", str(path)],

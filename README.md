@@ -388,9 +388,9 @@ TikTok approves, and driving its website breaks its terms.
   finish with the caption as description, then status is polled and the link stored. Meta
   allows 30 API Reels per Page per day.
 - **Per post**: the clip is re-muxed (video copied, AAC audio at `instagram.audio_kbps`, index
-  first, no edit list; re-encoded smaller when over `instagram.max_upload_mb`, 30, because
-  Instagram's upload stops after about 35 s whatever the size), a REELS container is created with the saved caption and hashtags and
-  the chat peak as the cover frame, the file is uploaded, processing is polled, then the
+  first, no edit list; re-encoded smaller when over `instagram.max_upload_mb`), a REELS container is created with the saved caption and hashtags and
+  the chat peak as the cover frame, the file is uploaded (sent again to the same container
+  when Instagram answers `ProcessingFailedError`, up to `upload_tries`), processing is polled, then the
   reel is published and its link stored with the post.
 - **Failures** are shown on the post and the Posts page; automatic tries stop after
   `max_attempts`. A publish interrupted by a restart, or one that failed after Meta accepted
