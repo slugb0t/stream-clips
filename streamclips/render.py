@@ -59,14 +59,29 @@ def filter_graph(rcfg: dict, fps: float) -> str:
     return g
 
 
-def _venc(encoder: str) -> list[str]:
+PEAK_KBPS = 14000  # quality-based encoding never goes above this
+AUDIO_KBPS = 160
+
+
+def peak_kbps(dur: float, max_file_mb: float | None) -> int:
+    """Video bitrate ceiling that keeps a clip of `dur` seconds under max_file_mb (decimal MB),
+    10% to spare for the encoder's buffer and the container. Instagram refuses uploads over
+    about 100 MB."""
+    if not max_file_mb:
+        return PEAK_KBPS
+    fit = float(max_file_mb) * 8000 * 0.9 / max(float(dur), 1.0) - AUDIO_KBPS
+    return int(max(2000, min(PEAK_KBPS, fit)))
+
+
+def _venc(encoder: str, kbps: int = PEAK_KBPS) -> list[str]:
+    cap = ["-maxrate", f"{kbps}k", "-bufsize", f"{kbps * 2}k"]
     if encoder == "h264_nvenc":
         return ["-c:v", "h264_nvenc", "-preset", "p5", "-tune", "hq", "-rc", "vbr", "-cq", "21", "-b:v", "0",
-                "-maxrate", "14M", "-bufsize", "28M", "-profile:v", "high", "-pix_fmt", "yuv420p"]
-    return ["-c:v", "libx264", "-preset", "veryfast", "-crf", "21", "-profile:v", "high", "-pix_fmt", "yuv420p"]
+                *cap, "-profile:v", "high", "-pix_fmt", "yuv420p"]
+    return ["-c:v", "libx264", "-preset", "veryfast", "-crf", "21", *cap, "-profile:v", "high", "-pix_fmt", "yuv420p"]
 
 
-AENC = ["-c:a", "aac", "-b:a", "160k", "-ar", "48000"]
+AENC = ["-c:a", "aac", "-b:a", f"{AUDIO_KBPS}k", "-ar", "48000"]
 
 
 def render(snippet: Path, ss: float, dur: float, rcfg: dict, ass_path: Path, out_cap: Path, out_clean: Path,
@@ -77,15 +92,16 @@ def render(snippet: Path, ss: float, dur: float, rcfg: dict, ass_path: Path, out
     tmp_cap = out_cap.with_suffix(".tmp.mp4")
     tmp_clean = out_clean.with_suffix(".tmp.mp4")
     last_err = None
+    kbps = peak_kbps(dur, rcfg.get("max_file_mb"))
     for enc in (rcfg["encoder"], rcfg["fallback_encoder"]):
         try:
             run_ffmpeg(["-ss", f"{ss:.3f}", "-t", f"{dur:.3f}", "-i", str(snippet), "-filter_complex", graph,
-                        "-map", "[cap]", "-map", "0:a:0?", *_venc(enc), *AENC, "-movflags", "+faststart", str(tmp_cap),
-                        "-map", "[clean]", "-map", "0:a:0?", *_venc(enc), *AENC, "-movflags", "+faststart",
+                        "-map", "[cap]", "-map", "0:a:0?", *_venc(enc, kbps), *AENC, "-movflags", "+faststart", str(tmp_cap),
+                        "-map", "[clean]", "-map", "0:a:0?", *_venc(enc, kbps), *AENC, "-movflags", "+faststart",
                         str(tmp_clean)])
             tmp_cap.replace(out_cap)
             tmp_clean.replace(out_clean)
-            return {"encoder": enc, "render_s": round(time.time() - t0, 2), "fps": fps}
+            return {"encoder": enc, "render_s": round(time.time() - t0, 2), "fps": fps, "peak_kbps": kbps}
         except RuntimeError as exc:
             last_err = exc
     raise RuntimeError(f"render failed with all encoders: {last_err}")

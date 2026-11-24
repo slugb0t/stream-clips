@@ -40,7 +40,8 @@ flowchart LR
   latency. A restarted chat service primes its baselines from the chat archive.
 - **Processing**: one shared worker. Snippet extraction (stream copy) runs first so the
   source survives raw retention; then ASR (faster-whisper large-v3-turbo on the GPU),
-  speech-aware boundary refinement, captions and an NVENC render. Round-robin across
+  speech-aware boundary refinement, captions and an NVENC render (quality-based, with a bitrate
+  ceiling per clip so every file stays under `render.max_file_mb`, 95). Round-robin across
   channels; hourly per-channel and global budgets defer (never drop) extra candidates.
 - **Shouting and screaming** (`asr.gap_fill*`): Whisper's voice filter drops screams over
   loud gameplay. A second pass transcribes only the gaps the first left, each with about 30 s
@@ -362,7 +363,8 @@ TikTok approves, and driving its website breaks its terms.
   finish with the caption as description, then status is polled and the link stored. Meta
   allows 30 API Reels per Page per day.
 - **Per post**: the clip is re-muxed (video copied, AAC audio at `instagram.audio_kbps`, index
-  first, no edit list), a REELS container is created with the saved caption and hashtags and
+  first, no edit list; re-encoded smaller when over `instagram.max_upload_mb`, since Instagram
+  refuses uploads over about 100 MB), a REELS container is created with the saved caption and hashtags and
   the chat peak as the cover frame, the file is uploaded, processing is polled, then the
   reel is published and its link stored with the post.
 - **Failures** are shown on the post and the Posts page; automatic tries stop after
