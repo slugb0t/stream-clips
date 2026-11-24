@@ -226,5 +226,26 @@ class FitTest(unittest.TestCase):
             self.assertEqual(list(Path(d).iterdir()), [path])
 
 
+class SlowUploadTest(unittest.TestCase):
+    def test_a_refused_slow_upload_says_why(self):
+        class Refuse:
+            def request(self, method, url, headers=None, data=None, timeout=None, **kw):
+                clock[0] += 40  # the upload took 40 s
+                body = {"debug_info": {"retriable": False, "type": "ProcessingFailedError", "message": "Request processing failed"}}
+                return type("R", (), {"status_code": 400, "text": json.dumps(body), "json": lambda self: body})()
+
+        clock = [1000.0]
+        cfg = config.load("/nonexistent.toml")
+        client = instagram.Client(cfg["instagram"], {"page_token": "T", "ig_user_id": "IG9"}, Refuse())
+        with tempfile.TemporaryDirectory() as d:
+            f = Path(d) / "ig.mp4"
+            f.write_bytes(b"x" * 1000)
+            with mock.patch.object(instagram, "time", mock.Mock(time=lambda: clock[0])):
+                with self.assertRaises(instagram.InstagramError) as cm:
+                    client.upload("C1", f)
+        self.assertIn("stops uploads after about 35 s", str(cm.exception))
+        self.assertEqual(cfg["instagram"]["max_upload_mb"], 30)
+
+
 if __name__ == "__main__":
     unittest.main()
