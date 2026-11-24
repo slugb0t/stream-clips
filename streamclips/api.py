@@ -15,7 +15,7 @@ import urllib.parse
 from datetime import datetime
 from pathlib import Path
 
-from . import (analytics, control, db, eligibility, instagram, layout, postdesk, posts, publish, scout, streamerdesk, taste,
+from . import (analytics, control, db, editor, eligibility, instagram, layout, postdesk, posts, publish, scout, streamerdesk, taste,
                topclips, watch)
 
 SOURCE = "dorian"  # who acts through the app: the owner, as the classic forms record it
@@ -186,6 +186,8 @@ def post_detail(app, cid: str, q: dict | None = None) -> dict | None:
         "status_by_label": (p["status_by"] or "") if p is not None else "",
         "held": bool(p is not None and p["status"] in ("draft", "drafting", "regen") and postdesk.held_back(conn, cid)),
         "results": analytics.clip_view(conn, cfg, cid) if p is not None and p["status"] in posts.PLANNED else None,
+        "edit": _edit_summary(conn, c),
+        "can_edit": (c["preset"] or "short") == "short" and not c["purged_at"] and c["status"] == "ready",
     })
     return out
 
@@ -202,6 +204,33 @@ def stats_action(app, cid: str, body: dict) -> tuple[int, dict]:
     else:
         ok, msg = False, f"unknown action {action!r}"
     return (200 if ok else 400), {"ok": ok, "message": msg, "post": post_detail(app, cid) if ok else None}
+
+
+def edit_get(app, cid: str) -> dict | None:
+    """The clip editor page (editor.py)."""
+    return editor.info(app.conn(), app.cfg, cid, lambda path: app.media_url(path, True))
+
+
+def edit_action(app, cid: str, body: dict) -> tuple[int, dict]:
+    """Save an edit (trim, cuts, caption lines, layout) or undo all edits; the worker renders it."""
+    conn = app.conn()
+    by = str(body.get("source") or SOURCE)[:40]
+    action = _q(body, "action")
+    if action == "save":
+        ok, msg = editor.request(conn, app.cfg, cid, body, by)
+    elif action == "undo":
+        ok, msg = editor.request_undo(conn, cid, by)
+    else:
+        ok, msg = False, f"unknown action {action!r}"
+    return (200 if ok else 400), {"ok": ok, "message": msg, "edit": edit_get(app, cid) if ok else None}
+
+
+def _edit_summary(conn, c) -> dict | None:
+    row = conn.execute("SELECT state, error FROM clip_edits WHERE candidate_id=?", (c["id"],)).fetchone()
+    if row is None and not c["edited_dur"]:
+        return None
+    return {"state": row["state"] if row is not None else None, "error": row["error"] if row is not None else None,
+            "duration_s": c["edited_dur"], "original_s": round(editor.uncut_len(c), 1)}
 
 
 def stats_read(app, cid: str, body: dict) -> tuple[int, dict]:
@@ -717,6 +746,9 @@ def route(app, method: str, path: str, q: dict, body: dict | None = None) -> tup
             return 200, results(app, q)
         if head == "scout" and not rest:
             return 200, scout_page(app, q)
+        if head == "edit" and len(rest) == 1:
+            got = edit_get(app, rest[0])
+            return (200, got) if got else (404, {"error": "not found"})
     elif method == "POST":
         if head == "posts" and len(rest) == 1:
             return post_action(app, rest[0], body)
@@ -730,6 +762,8 @@ def route(app, method: str, path: str, q: dict, body: dict | None = None) -> tup
             return streamer_action(app, body)
         if head == "scout" and not rest:
             return scout_action(app, body)
+        if head == "edit" and len(rest) == 1:
+            return edit_action(app, rest[0], body)
         if head == "categories" and len(rest) == 1:
             return category_edit(app, rest[0], body)
         if head == "candidates" and len(rest) == 2 and rest[1] == "review":

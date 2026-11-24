@@ -91,3 +91,8 @@ export function compact(n: number | null | undefined): string {
   }
   return String(Math.round(n))
 }
+
+/** A media link that downloads (links can carry a ?v= version already). */
+export function withDownload(url: string): string {
+  return `${url}${url.includes('?') ? '&' : '?'}download=1`
+}
