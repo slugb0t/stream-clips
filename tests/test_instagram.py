@@ -226,26 +226,70 @@ class FitTest(unittest.TestCase):
             self.assertEqual(list(Path(d).iterdir()), [path])
 
 
-class SlowUploadTest(unittest.TestCase):
-    def test_a_refused_slow_upload_says_why(self):
-        class Refuse:
-            def request(self, method, url, headers=None, data=None, timeout=None, **kw):
-                clock[0] += 40  # the upload took 40 s
-                body = {"debug_info": {"retriable": False, "type": "ProcessingFailedError", "message": "Request processing failed"}}
-                return type("R", (), {"status_code": 400, "text": json.dumps(body), "json": lambda self: body})()
 
-        clock = [1000.0]
+class UploadRetryTest(unittest.TestCase):
+    """Instagram answers ProcessingFailedError when its work on an upload runs long; the upload
+    is sent again to the same container."""
+
+    class Rupload:
+        def __init__(self, fails, offset=0):
+            self.fails, self.offset, self.calls = fails, offset, []
+
+        def request(self, method, url, headers=None, data=None, timeout=None, **kw):
+            sent = data.read() if hasattr(data, "read") else data
+            self.calls.append((method, url, dict(headers or {}), sent))
+            if method == "GET":
+                return FakeResponse(body={"dc": "x", "offset": self.offset})
+            if self.fails:
+                self.fails -= 1
+                return FakeResponse(400, {"debug_info": {"retriable": False, "type": "ProcessingFailedError",
+                                                         "message": "Request processing failed"}})
+            return FakeResponse(body={"success": True, "message": "Upload Successful."})
+
+    def run_upload(self, session, tries=4):
         cfg = config.load("/nonexistent.toml")
-        client = instagram.Client(cfg["instagram"], {"page_token": "T", "ig_user_id": "IG9"}, Refuse())
+        cfg["instagram"].update(upload_tries=tries, upload_retry_s=0)
+        client = instagram.Client(cfg["instagram"], {"page_token": TOKEN, "ig_user_id": "IG9"}, session)
         with tempfile.TemporaryDirectory() as d:
             f = Path(d) / "ig.mp4"
-            f.write_bytes(b"x" * 1000)
-            with mock.patch.object(instagram, "time", mock.Mock(time=lambda: clock[0])):
-                with self.assertRaises(instagram.InstagramError) as cm:
-                    client.upload("C1", f)
-        self.assertIn("stops uploads after about 35 s", str(cm.exception))
-        self.assertEqual(cfg["instagram"]["max_upload_mb"], 30)
+            f.write_bytes(bytes(range(100)) * 10)
+            client.upload("C1", f)
 
+    def test_sent_again_to_the_same_container(self):
+        s = self.Rupload(fails=2)
+        self.run_upload(s)
+        posts = [c for c in s.calls if c[0] == "POST"]
+        self.assertEqual(len(posts), 3)
+        self.assertEqual({c[1] for c in s.calls}, {"https://rupload.facebook.com/ig-api-upload/v27.0/C1"})
+        self.assertTrue(all(c[2]["offset"] == "0" and c[2]["file_size"] == "1000" and len(c[3]) == 1000 for c in posts))
+        self.assertEqual(sum(1 for c in s.calls if c[0] == "GET"), 2)  # asks what it holds before each retry
+
+    def test_continues_from_what_instagram_holds(self):
+        s = self.Rupload(fails=1, offset=600)
+        self.run_upload(s)
+        last = [c for c in s.calls if c[0] == "POST"][-1]
+        self.assertEqual((last[2]["offset"], len(last[3])), ("600", 400))
+
+    def test_gives_up_after_the_last_try_without_the_token(self):
+        s = self.Rupload(fails=9)
+        with self.assertRaises(instagram.InstagramError) as cm:
+            self.run_upload(s, tries=3)
+        self.assertIn("ProcessingFailedError", str(cm.exception))
+        self.assertIn("try 3 of 3", str(cm.exception))
+        self.assertNotIn(TOKEN, str(cm.exception))
+        self.assertEqual(sum(1 for c in s.calls if c[0] == "POST"), 3)
+
+    def test_other_errors_are_not_retried(self):
+        class Refuse(self.Rupload):
+            def request(self, method, url, **kw):
+                self.calls.append((method, url))
+                return FakeResponse(400, {"error": {"message": "Invalid OAuth access token", "code": 190}})
+
+        s = Refuse(fails=0)
+        with self.assertRaises(instagram.InstagramError):
+            self.run_upload(s)
+        self.assertEqual(len(s.calls), 1)
+        self.assertEqual(config.load("/nonexistent.toml")["instagram"]["max_upload_mb"], 95)
 
 if __name__ == "__main__":
     unittest.main()

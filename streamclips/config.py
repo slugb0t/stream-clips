@@ -367,10 +367,12 @@ DEFAULTS: dict[str, Any] = {
         "max_attempts": 3,  # automatic tries per post before it waits for the owner
         "share_to_feed": True,  # show the reel in the profile grid too, not only the Reels tab
         "audio_kbps": 128,  # Reels spec; the video stream is copied as is
-        # Larger copies are re-encoded: Instagram's upload stops after about 35 s, and this host
-        # uploads at 10 to 16 Mbit/s, so 30 MB leaves room on a slow minute
-        "max_upload_mb": 30,
+        "max_upload_mb": 95,  # larger copies (older clips) are re-encoded
         "max_video_kbps": 10000,  # video bitrate cap for that re-encode
+        # Instagram answers ProcessingFailedError when its work on the upload passes about 30 s;
+        # sending again to the same container then finishes
+        "upload_tries": 4,
+        "upload_retry_s": 10,
         "api_version": "v27.0",
         "graph": "https://graph.facebook.com",
         "rupload": "https://rupload.facebook.com/ig-api-upload",
