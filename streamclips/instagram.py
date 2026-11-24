@@ -125,10 +125,19 @@ class Client:
 
     def upload(self, container: str, path: Path) -> None:
         size = path.stat().st_size
-        with open(path, "rb") as fh:
-            b = self._call("POST", f"{self.c['rupload']}/{self.c['api_version']}/{container}", data=fh,
-                           headers={"Authorization": f"OAuth {self.token}", "offset": "0", "file_size": str(size)},
-                           timeout=float(self.c["upload_timeout_s"]))
+        t0 = time.time()
+        try:
+            with open(path, "rb") as fh:
+                b = self._call("POST", f"{self.c['rupload']}/{self.c['api_version']}/{container}", data=fh,
+                               headers={"Authorization": f"OAuth {self.token}", "offset": "0", "file_size": str(size)},
+                               timeout=float(self.c["upload_timeout_s"]))
+        except InstagramError as exc:
+            took = time.time() - t0
+            if "ProcessingFailedError" in str(exc) and took > 25:
+                raise InstagramError(f"{exc}; the upload took {took:.0f} s ({size / 1e6:.0f} MB) and Instagram stops "
+                                     f"uploads after about 35 s: lower instagram.max_upload_mb") from None
+            raise
+        log.info("uploaded %.1f MB to Instagram in %.1f s", size / 1e6, time.time() - t0)
         if b.get("success") is False:
             raise InstagramError(f"upload refused: {self._scrub(b.get('message', ''))}")
 
@@ -220,9 +229,10 @@ def fit_kbps(duration_s: float, max_mb: float, audio_kbps: int, cap_kbps: int) -
 
 
 def fit(path: Path, max_mb: float, audio_kbps: int, cap_kbps: int = 10000) -> bool:
-    """Re-encode the upload copy smaller when it is over max_mb: Instagram's upload refuses files
-    over about 100 MB ("ProcessingFailedError"), which a 60 fps clip of a minute can be. Returns
-    True when it re-encoded."""
+    """Re-encode the upload copy smaller when it is over max_mb. Instagram's upload stops after
+    about 35 s ("ProcessingFailedError", whatever the size: a 40 MB file sent slowly fails the
+    same way), so the copy has to upload well within that over this connection. Returns True
+    when it re-encoded."""
     if not max_mb or path.stat().st_size <= max_mb * 1e6:
         return False
     pr = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", str(path)],
@@ -234,7 +244,7 @@ def fit(path: Path, max_mb: float, audio_kbps: int, cap_kbps: int = 10000) -> bo
     kbps = fit_kbps(dur, max_mb, audio_kbps, cap_kbps)
     out = path.with_name(path.stem + ".fit.mp4")
     cmd = ["ffmpeg", "-nostdin", "-hide_banner", "-v", "error", "-y", "-i", str(path), "-map", "0:v:0", "-map", "0:a:0?",
-           "-c:v", "libx264", "-preset", "veryfast", "-profile:v", "high", "-pix_fmt", "yuv420p",
+           "-c:v", "libx264", "-preset", "medium", "-profile:v", "high", "-pix_fmt", "yuv420p",
            "-b:v", f"{kbps}k", "-maxrate", f"{int(kbps * 1.25)}k", "-bufsize", f"{kbps * 2}k", "-g", "120",
            "-c:a", "aac", "-b:a", f"{int(audio_kbps)}k", "-ar", "48000", "-ac", "2",
            "-movflags", "+faststart", "-use_editlist", "0", str(out)]
