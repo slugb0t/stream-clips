@@ -107,12 +107,24 @@ export interface ClipEdit {
   edit: { segments: [number, number][], texts: Record<string, string>, layout: string | null }
   base_url?: string
   base_layout?: string
-  filmstrip_url?: string
   mb_per_s?: number | null
   lines?: { i: number, start: number, end: number, text: string, original: string }[]
   layout_now?: { key: string, label: string }
   layouts?: { key: string, label: string, ok: boolean, why: string, shown: boolean }[]
   posted_on?: string[]
+}
+
+/** Thumbnails and sound wave for the editor's timeline (editor.timeline). Frame k of the strip shows
+ * the uncut clip at k / rate seconds; peaks are loudness 0 to 1, peaks_per_s a second. */
+export interface ClipTimeline {
+  url: string
+  frames: number
+  rate: number
+  w: number
+  h: number
+  gpu: boolean
+  peaks_per_s: number
+  peaks: number[]
 }
 
 export interface ClipEditResult {

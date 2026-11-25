@@ -12,7 +12,7 @@ hundred KB per clip), so pages, history and the taste signal keep working. Delet
   - the source snippet and the re-render backup (portrait.prev.mp4), which are only needed to
     render again: after cleanup.source_after_h, unless a story version is being rendered or the
     post is approved or auto-picked (the clip editor can still switch its layout until Done)
-  - with the videos: the clip editor's original and other-layout copies and its filmstrip
+  - with the videos: the clip editor's original and other-layout copies and its timeline thumbnails
 Clips whose edit is rendering are left alone until it is finished.
 Approved and auto-picked clips keep their videos until they are Done. Clips in a run's daily
 review set, and clips rated on the Review page, keep everything until the run ends plus

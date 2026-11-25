@@ -13,6 +13,8 @@ Files in the clip's folder:
                                                   from snippet.mp4 (clean-up keeps the snippet
                                                   of approved posts until Done)
   caption_words.json                          the caption words in clip time (written by the worker)
+  timeline.jpg, timeline.json                 the editor's thumbnails and sound wave of the clip it
+                                              edits (made when the page asks, kept until it changes)
   portrait.mp4, portrait_clean.mp4, thumb.jpg  always the edited clip: Share, Download, Instagram
                                               and Facebook use it
 
@@ -25,6 +27,8 @@ from __future__ import annotations
 import json
 import logging
 import shutil
+import tempfile
+import threading
 import time
 from pathlib import Path
 
@@ -41,7 +45,10 @@ KIND_LABEL = {**LAYOUTS, "fullwidth_zoom": "Zoomed stream", "center_crop": "Came
 PENDING = ("queued", "rendering", "undo", "undoing")
 BACKED_UP = ("portrait.mp4", "portrait_clean.mp4", "captions.ass", "captions.srt", "thumb.jpg", "evidence.json")
 LAYOUT_FILES = ("portrait.layout.mp4", "portrait_clean.layout.mp4")
-EXTRA_FILES = ("portrait.orig.mp4", "portrait_clean.orig.mp4", *LAYOUT_FILES, "filmstrip.jpg")  # clean-up deletes these
+TIMELINE_FILES = ("timeline.jpg", "timeline.json")
+TIMELINE_VERSION = 1
+# clean-up deletes these with the videos (filmstrip.jpg: the editor's thumbnails before timeline.jpg)
+EXTRA_FILES = ("portrait.orig.mp4", "portrait_clean.orig.mp4", *LAYOUT_FILES, "filmstrip.jpg", *TIMELINE_FILES)
 
 
 def orig(name: str) -> str:
@@ -511,6 +518,51 @@ def step(conn, cfg) -> bool:
 
 
 # -- the editor page ------------------------------------------------------------------------
+def _base(d: Path, row) -> tuple[Path, bool]:
+    """(the uncut clip the editor shows and edits, whether it is the other-layout render)."""
+    on_layout = bool(row is not None and row["base_layout"] and all((d / n).exists() for n in LAYOUT_FILES))
+    if on_layout:
+        return d / LAYOUT_FILES[0], True
+    return (d / orig("portrait.mp4") if (d / orig("portrait.mp4")).exists() else d / "portrait.mp4"), False
+
+
+_timeline_locks: dict[str, threading.Lock] = {}
+_timeline_guard = threading.Lock()
+
+
+def timeline(conn, cfg, cid: str, url) -> dict | None:
+    """Thumbnails and sound wave for the editor's timeline, of the clip the editor shows. Made the
+    first time the page asks (a few seconds, mostly on the GPU) and kept next to the clip until
+    that video changes. Asked for separately, so the page opens without waiting for it."""
+    c = conn.execute("SELECT * FROM candidates WHERE id=?", (cid,)).fetchone()
+    if c is None or (c["preset"] or "short") != "short" or c["purged_at"] or c["status"] != "ready":
+        return None
+    d = Path(c["dir"])
+    base, _ = _base(d, _row(conn, cid))
+    if not base.exists():
+        return None
+    with _timeline_guard:
+        lock = _timeline_locks.setdefault(cid, threading.Lock())
+    with lock:  # a second request waits for the first one's files
+        st = base.stat()
+        key = {"v": TIMELINE_VERSION, "size": st.st_size, "mtime": int(st.st_mtime)}
+        meta_p, strip = d / TIMELINE_FILES[1], d / TIMELINE_FILES[0]
+        data = _json(meta_p, None)
+        if not isinstance(data, dict) or data.get("key") != key or not strip.exists():
+            work = Path(tempfile.mkdtemp(prefix=".timeline-", dir=d))
+            try:
+                t0 = time.time()
+                frames = render.timeline_strip(base, uncut_len(c), strip, work)
+                peaks = render.audio_peaks(base, work)
+                data = {"key": key, **frames, "peaks_per_s": 20, "peaks": peaks}
+                log.info("%s: timeline made in %.1f s (%d frames, gpu %s)", cid, time.time() - t0, frames["frames"],
+                         frames["gpu"])
+            finally:
+                shutil.rmtree(work, ignore_errors=True)
+            meta_p.write_text(json.dumps(data), encoding="utf-8")
+    return {k: v for k, v in data.items() if k != "key"} | {"url": url(strip)}
+
+
 def info(conn, cfg, cid: str, url) -> dict | None:
     """Everything the editor page needs. `url(path)` makes a media link (with a version)."""
     c = conn.execute("SELECT * FROM candidates WHERE id=?", (cid,)).fetchone()
@@ -530,15 +582,7 @@ def info(conn, cfg, cid: str, url) -> dict | None:
     if c["purged_at"] or c["status"] != "ready":
         return out
     base_layout = row["base_layout"] if row is not None else None
-    on_layout = bool(base_layout and all((d / n).exists() for n in LAYOUT_FILES))
-    base = d / LAYOUT_FILES[0] if on_layout else d / orig("portrait.mp4") if (d / orig("portrait.mp4")).exists() \
-        else d / "portrait.mp4"
-    strip = d / "filmstrip.jpg"
-    if base.exists() and (not strip.exists() or strip.stat().st_mtime < base.stat().st_mtime):
-        try:
-            render.filmstrip(base, dur0, strip)
-        except (RuntimeError, OSError) as exc:
-            log.warning("%s: no filmstrip: %s", cid, exc)
+    base, on_layout = _base(d, row)
     words, style = load_words(d, meta)
     rcfg = as_rendered(cfg.render_for(c["login"]), meta)
     texts = (applied or {}).get("texts") or {}
@@ -550,7 +594,6 @@ def info(conn, cfg, cid: str, url) -> dict | None:
     out.update({
         "base_url": url(base) if base.exists() else "",
         "base_layout": shown,
-        "filmstrip_url": url(strip) if strip.exists() else "",
         "mb_per_s": round(base.stat().st_size / 1e6 / max(dur0, 1.0), 3) if base.exists() else None,
         "lines": [{"i": g["i"], "start": g["start"], "end": g["end"], "text": texts.get(str(g["i"]), g["text"]),
                    "original": g["text"]} for g in lines(words, dur0, style, rcfg)],

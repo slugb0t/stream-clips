@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+import math
+import sys
 import time
+from array import array
 from pathlib import Path
 
 from .caption_style import FONT_DIR
@@ -145,16 +148,59 @@ def cut(src: Path, segments: list[list[float]], ass_path: Path, out_cap: Path, o
     raise RuntimeError(f"cut failed with all encoders: {last_err}")
 
 
-def filmstrip(video: Path, dur: float, out: Path, n: int = 10, width: int = 72) -> None:
-    """n frames side by side, evenly over the clip, for the editor's timeline."""
-    args = []
-    for i in range(n):
-        args += ["-ss", f"{(i + 0.5) * dur / n:.3f}", "-i", str(video)]
-    graph = ";".join(f"[{i}:v]scale={width}:-2:out_range=pc,format=yuvj420p,setsar=1[f{i}]" for i in range(n))
-    graph += ";" + "".join(f"[f{i}]" for i in range(n)) + f"hstack=inputs={n}[out]"
+def timeline_strip(video: Path, dur: float, out: Path, work: Path, width: int = 72, max_frames: int = 90) -> dict:
+    """The clip editor's thumbnails: about one frame a second (at most `max_frames`), side by side
+    in one JPEG. Decoded on the GPU (about 5 s for a minute of 1080x1920 at 60 fps, under 1 s of
+    CPU); without it only the keyframes are decoded on the CPU (one every few seconds, repeated to
+    fill the gaps, well under a second). Frame k shows the clip at k / rate seconds.
+    Returns {"frames", "rate", "w", "h", "gpu"}."""
+    rate = round(min(1.0, max_frames / max(dur, 1.0)), 6)
+    frames = work / "frames"
+    frames.mkdir(parents=True, exist_ok=True)
+    scale = f"scale={width}:-2:out_range=pc,format=yuvj420p,setsar=1"
+    pattern = str(frames / "%04d.jpg")
+    gpu = True
+    try:
+        run_ffmpeg(["-hwaccel", "cuda", "-hwaccel_output_format", "cuda", "-i", str(video), "-an",
+                    "-vf", f"fps={rate},hwdownload,format=nv12,{scale}", "-q:v", "5", pattern], timeout=120, nice=True)
+    except (RuntimeError, OSError):
+        gpu = False
+        for f in frames.glob("*.jpg"):
+            f.unlink()
+        run_ffmpeg(["-skip_frame", "nokey", "-i", str(video), "-an", "-vf", f"fps={rate},{scale}", "-q:v", "5", pattern],
+                   timeout=120, nice=True)
+    n = len(list(frames.glob("*.jpg")))
+    if not n:
+        raise RuntimeError("no frames for the timeline")
+    st = next(s for s in probe(frames / "0001.jpg")["streams"] if s.get("width"))
     tmp = out.with_name(out.stem + ".tmp.jpg")
-    run_ffmpeg([*args, "-filter_complex", graph, "-map", "[out]", "-frames:v", "1", "-q:v", "6", str(tmp)], timeout=120)
+    run_ffmpeg(["-framerate", "1", "-i", pattern, "-vf", f"tile={n}x1", "-frames:v", "1", "-q:v", "6", str(tmp)],
+               timeout=60, nice=True)
     tmp.replace(out)
+    return {"frames": n, "rate": rate, "w": int(st["width"]), "h": int(st["height"]), "gpu": gpu}
+
+
+def audio_peaks(video: Path, work: Path, per_s: int = 20) -> list[float]:
+    """How loud the clip is, `per_s` values a second from 0 (quiet, -50 dB and below) to 1 (full
+    scale), for the editor's sound wave. Empty when the clip has no sound."""
+    raw = work / "audio.raw"
+    n = 200
+    try:
+        run_ffmpeg(["-i", str(video), "-vn", "-ac", "1", "-ar", str(per_s * n), "-f", "s16le", str(raw)], timeout=60,
+                   nice=True)
+    except RuntimeError:
+        return []
+    data = array("h")
+    data.frombytes(raw.read_bytes()[: (raw.stat().st_size // 2) * 2])
+    if sys.byteorder == "big":
+        data.byteswap()
+    out = []
+    for i in range(0, len(data), n):
+        chunk = data[i:i + n]
+        peak = max(max(chunk), -min(chunk)) / 32768
+        db = 20 * math.log10(peak) if peak > 0 else -60.0
+        out.append(round(min(1.0, max(0.0, (db + 50) / 50)), 3))
+    return out
 
 
 # JPEG needs full-range YUV. Some streams do not tag their colour range, and ffmpeg 7 then
