@@ -10,6 +10,7 @@ the app's extra fields are additions.
 from __future__ import annotations
 
 import json
+import logging
 import time
 import urllib.parse
 from datetime import datetime
@@ -17,6 +18,8 @@ from pathlib import Path
 
 from . import (analytics, control, db, editor, eligibility, instagram, layout, postdesk, posts, publish, scout, streamerdesk, taste,
                topclips, watch)
+
+log = logging.getLogger("clips.api")
 
 SOURCE = "dorian"  # who acts through the app: the owner, as the classic forms record it
 LIST_KEYS = postdesk.FILTER_KEYS  # status, channel, sort
@@ -209,6 +212,15 @@ def stats_action(app, cid: str, body: dict) -> tuple[int, dict]:
 def edit_get(app, cid: str) -> dict | None:
     """The clip editor page (editor.py)."""
     return editor.info(app.conn(), app.cfg, cid, lambda path: app.media_url(path, True))
+
+
+def edit_timeline(app, cid: str) -> dict | None:
+    """Thumbnails and sound wave for the editor's timeline (made on the first ask, then kept)."""
+    try:
+        return editor.timeline(app.conn(), app.cfg, cid, lambda path: app.media_url(path, True))
+    except (RuntimeError, OSError) as exc:
+        log.warning("%s: no timeline: %s", cid, exc)
+        return None
 
 
 def edit_action(app, cid: str, body: dict) -> tuple[int, dict]:
@@ -748,6 +760,9 @@ def route(app, method: str, path: str, q: dict, body: dict | None = None) -> tup
             return 200, scout_page(app, q)
         if head == "edit" and len(rest) == 1:
             got = edit_get(app, rest[0])
+            return (200, got) if got else (404, {"error": "not found"})
+        if head == "edit" and len(rest) == 2 and rest[1] == "timeline":
+            got = edit_timeline(app, rest[0])
             return (200, got) if got else (404, {"error": "not found"})
     elif method == "POST":
         if head == "posts" and len(rest) == 1:

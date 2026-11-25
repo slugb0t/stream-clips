@@ -95,8 +95,11 @@ def write_concat(run: list[Seg], out_path: Path) -> float:
     return run[0].pdt
 
 
-def run_ffmpeg(args: list[str], timeout: float = 900) -> subprocess.CompletedProcess:
+def run_ffmpeg(args: list[str], timeout: float = 900, nice: bool = False) -> subprocess.CompletedProcess:
+    """`nice`: at the lowest CPU priority, for work the site asks for while clips are processing."""
     cmd = ["ffmpeg", "-hide_banner", "-nostdin", "-y", "-loglevel", "error", *args]
+    if nice:
+        cmd = ["nice", "-n", "19", *cmd]
     p = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
     if p.returncode != 0:
         raise RuntimeError(f"ffmpeg failed ({p.returncode}): {p.stderr[-1500:]}")
