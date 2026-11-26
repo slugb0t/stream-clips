@@ -16,8 +16,8 @@ import urllib.parse
 from datetime import datetime
 from pathlib import Path
 
-from . import (analytics, autopost, control, db, editor, eligibility, instagram, layout, postdesk, posts, publish, scout, streamerdesk, taste,
-               topclips, watch)
+from . import (analytics, autopost, control, db, editor, eligibility, eventlog, instagram, layout, postdesk, posts, profiles, publish,
+               scout, streamerdesk, taste, topclips, watch)
 
 log = logging.getLogger("clips.api")
 
@@ -565,6 +565,7 @@ def streamers(app) -> dict:
     asked = {r["login"]: r["reason"] for r in conn.execute("SELECT login, reason FROM layout_requests")}
     base = int(cfg["budget"]["per_channel_per_hour"])
     floor = float(cfg["taste"]["backfill_min_factor"])
+    prof = profiles.view(conn)
     out = []
     for r in rows:
         login = r["login"]
@@ -595,6 +596,7 @@ def streamers(app) -> dict:
             "cam": streamerdesk.cam_text(cfg, login, m, now), "frame": frame, "asked": asked.get(login),
             "categories": cats.get(login) or ([dict(default, short=default["name"], tag="")] if default else []),
             "added": {"at": r["added_at"], "by": r["added_by"] or ""},
+            "profile": prof.get(login) or {},
             "actions": {"swap": [o for o in recording if o != login] if state == "waiting_capacity" else [],
                         "skip": state in ("recording", "starting"), "clear": picked or skipped,
                         "measure": state in ("recording", "starting")},
@@ -704,18 +706,35 @@ def status(app) -> dict:
 
     conn = app.conn()
     st = status_json(app, conn)
-    st["events"] = [{"t": e["t"], "time": app.ts(e["t"]), "login": e["login"] or "", "kind": e["kind"],
-                     "detail": (e["detail"] or "")[:300]}
-                    for e in conn.execute("SELECT * FROM events ORDER BY id DESC LIMIT 25")]
     st["run_days"] = app.cfg["run"]["days"]
     st["timezone"] = app.cfg["run"]["timezone"]
     cats = watch.categories_by_login(conn)
     default = watch.default_category(conn)
+    prof = profiles.view(conn)
+    prefs = control.load(conn)
+    rows = {r["login"]: r for r in conn.execute("SELECT login, display, resolved_name, title FROM channels")}
     for ch in st["channels"]:
+        r = rows.get(ch["login"])
+        p = prof.get(ch["login"]) or {}
+        ch["name"] = p.get("twitch_name") or (r["resolved_name"] or r["display"] if r else "") or ch["login"]
+        ch["title"] = (r["title"] if r else "") or ""
         ch["label"] = streamerdesk.state_label(ch["state"], ch.get("game"))
         ch["categories"] = [c["name"] for c in cats.get(ch["login"]) or ([default] if default else [])]
         ch["record"] = ch["state"] in streamerdesk.RECORDABLE and (ch["state"] != "other_category" or bool(ch.get("game")))
+        ch["priority"] = (prefs.get(ch["login"]) or {}).get("mode") == "favorite"
+        ch["profile"] = p
+    st["slots"] = streamerdesk.slots(app, conn)
     return st
+
+
+def events(app, q: dict) -> dict:
+    """Recent events in plain words for the Status page (eventlog.recent)."""
+    conn = app.conn()
+    names = {r["login"]: r["resolved_name"] or r["display"] or r["login"]
+             for r in conn.execute("SELECT login, display, resolved_name FROM channels")}
+    return eventlog.recent(conn, app.cfg, app.ts, name=lambda l: names.get(l, l),
+                           limit=min(300, int(_q(q, "limit", "150") or 150)),
+                           routine=_q(q, "routine", "0") == "1", group=_q(q, "group", ""))
 
 
 # -- pilot review ------------------------------------------------------------------------------
@@ -916,6 +935,8 @@ def route(app, method: str, path: str, q: dict, body: dict | None = None) -> tup
             return 200, today(app)
         if head == "status" and not rest:
             return 200, status(app)
+        if head == "events" and not rest:
+            return 200, events(app, q)
         if head == "posts" and not rest:
             return 200, posts_list(app, q)
         if head == "posts" and len(rest) == 1:
