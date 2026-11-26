@@ -59,6 +59,12 @@ function reset() {
   <div>
     <PageHeader title="Posts" :subtitle="list ? `${list.counts[filters.status] ?? items.length} clips` : ''">
       <template #right>
+        <!-- experimental: the same list one clip at a time, full screen -->
+        <UButton :to="{ path: '/feed', query: filterQuery(filters) }" icon="i-lucide-gallery-vertical-end" label="Feed" color="neutral" variant="soft" size="sm">
+          <template #trailing>
+            <UBadge label="new" color="primary" variant="subtle" size="sm" />
+          </template>
+        </UButton>
         <UButton icon="i-lucide-refresh-cw" color="neutral" variant="ghost" square :loading="loading" aria-label="Refresh" @click="load()" />
       </template>
       <template #below>
