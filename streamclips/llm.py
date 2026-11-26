@@ -27,6 +27,10 @@ class LLMRequestFailed(LLMUnavailable):
     """The server ran but this one request failed (timeout, HTTP error, unusable output)."""
 
 
+class LLMServerCrashed(LLMRequestFailed):
+    """llama-server died while answering. Rarely the request's fault, so trying again is fair."""
+
+
 def free_vram_gb() -> float | None:
     try:
         import pynvml
@@ -110,6 +114,16 @@ class LocalLLM:
         log.info("llama-server stopped")
         self.proc = None
 
+    def _exit_code(self) -> int | None:
+        """The server's exit code if it has exited. A crash drops the connection a moment
+        before the process is gone, so this waits briefly."""
+        if self.proc is None:
+            return None
+        try:
+            return self.proc.wait(timeout=3)
+        except subprocess.TimeoutExpired:
+            return None
+
     def maybe_unload(self) -> None:
         if self.proc is not None and time.time() - self.last_used > float(self.cfg["idle_unload_s"]):
             self.stop()
@@ -143,8 +157,13 @@ class LocalLLM:
         try:
             r = requests.post(self.base + "/v1/chat/completions", json=body, timeout=float(self.cfg["request_timeout_s"]))
         except requests.RequestException as exc:
-            if not self.external:
-                self.stop()  # a stuck generation keeps the server busy; start fresh next time
+            if self.external:
+                raise LLMRequestFailed(f"request failed: {exc}") from exc
+            code = self._exit_code()
+            self.stop()  # a stuck generation keeps the server busy; start fresh next time
+            if code is not None:
+                how = f"signal {-code}" if code < 0 else f"code {code}"
+                raise LLMServerCrashed(f"llama-server crashed ({how}) during the request") from exc
             raise LLMRequestFailed(f"request failed: {exc}") from exc
         self.last_used = time.time()
         if r.status_code != 200:
