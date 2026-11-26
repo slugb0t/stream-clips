@@ -321,6 +321,7 @@ export interface Streamer {
   actions: { swap: string[], skip: boolean, clear: boolean, measure: boolean }
   categories: Category[]
   added: { at: number | null, by: string }
+  profile: Profile
 }
 /** A Twitch category (game) a streamer is recorded in. */
 export interface Category {
@@ -371,6 +372,37 @@ export interface ChannelStatus {
   categories: string[]
   /** live and not recording: Record can give this stream a slot */
   record: boolean
+  /** their Twitch display name */
+  name: string
+  /** stream title (live) or the last one */
+  title: string
+  /** set to Priority on the Streamers page */
+  priority: boolean
+  profile: Profile
+}
+/** Who is recording, and who stops when Record takes a slot and the app picks (empty: a slot is
+ * free, or everyone recording was picked by you, so the new stream would wait). */
+export interface Slots {
+  max: number
+  used: number
+  recording: string[]
+  stops: string
+}
+/** A watched streamer's Twitch profile and their last week, from the monitor's checks. */
+export interface Profile {
+  avatar?: string
+  twitch_name?: string
+  /** Twitch broadcaster type: "partner", "affiliate" or "" */
+  partner?: string
+  followers?: number | null
+  followers_t?: number | null
+  /** when the current stream started (live only) */
+  live_since?: number | null
+  last_live?: number | null
+  hours_7d?: number
+  streams_7d?: number
+  avg_viewers_7d?: number
+  peak_viewers_7d?: number
 }
 export interface Status {
   now: number
@@ -383,7 +415,54 @@ export interface Status {
   candidates_24h: Record<string, number>
   oldest_queued_age_s: number | null
   disk: Disk
-  events: { t: number, time: string, login: string, kind: string, detail: string }[]
+  slots: Slots
+}
+
+export type Tone = 'success' | 'info' | 'warning' | 'error' | 'neutral'
+/** One chat spike inside an hour's "N chat spikes found" row. */
+export interface SpikeItem {
+  id: number
+  t: number
+  time: string
+  login: string
+  who: string
+  ratio: number
+  flags: string[]
+  outcome: string
+  link: string
+}
+/** One event in plain words (eventlog.describe). Chat spikes and disk clean-ups come as one row
+ * per hour with the events inside in `children`. */
+export interface EventItem {
+  id: number
+  t: number
+  time: string
+  day: string
+  login: string
+  kind: string
+  data: unknown
+  group: string
+  icon: string
+  tone: Tone
+  title: string
+  text: string
+  link: string
+  routine: boolean
+  who: string
+  /** hour rows: the time of the first event inside */
+  first?: string
+  children?: (SpikeItem | { id: number, t: number, time: string, kind: string, data: unknown })[]
+  logins?: { login: string, who: string, n: number }[]
+}
+export interface EventsData {
+  items: EventItem[]
+  groups: { key: string, label: string, icon: string, n_24h: number }[]
+  tones: { key: Tone, label: string }[]
+  hidden_routine: number
+  routine: boolean
+  group: string
+  outcomes: Record<string, { label: string, tone: Tone }>
+  glossary: { term: string, icon: string, text: string }[]
 }
 
 export interface CandCard {

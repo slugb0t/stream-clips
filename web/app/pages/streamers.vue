@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { useMediaQuery } from '@vueuse/core'
 import type { Category, CategoryInUse, RemovalPreview, Streamer, Streamers } from '~/utils/types'
-import { errorText, hoursMinutes } from '~/utils/text'
+import { ago, compact, errorText, hoursMinutes } from '~/utils/text'
 
 // The watch list (add, remove, each streamer's categories, who is in each category) and who gets
 // recorded: Auto / Priority / Off, record instead of someone, stop for this stream, and what your
@@ -178,16 +178,32 @@ function tone(s: Streamer) {
         <div class="grid grid-cols-1 gap-3 lg:grid-cols-2">
           <div v-for="s in data.streamers" :key="s.login" class="space-y-3 rounded-xl border border-default bg-elevated/40 p-4">
             <div class="flex items-start gap-3">
-              <UAvatar :alt="s.name" size="lg" />
+              <div class="relative shrink-0">
+                <UAvatar
+                  :src="s.profile?.avatar || undefined"
+                  :alt="s.name"
+                  size="xl"
+                  :class="s.live ? 'ring-2 ring-success ring-offset-2 ring-offset-(--ui-bg)' : 'opacity-70 grayscale'"
+                />
+                <span v-if="s.live" class="absolute -bottom-1.5 left-1/2 -translate-x-1/2 rounded bg-error px-1 text-[10px] font-bold uppercase leading-4 text-white">live</span>
+              </div>
               <div class="min-w-0 flex-1">
                 <div class="flex flex-wrap items-center gap-2">
                   <span class="font-display font-bold">{{ s.name }}</span>
+                  <UTooltip v-if="s.profile?.partner === 'partner'" text="Twitch partner">
+                    <UIcon name="i-lucide-badge-check" class="size-4 text-primary" />
+                  </UTooltip>
                   <UBadge :label="s.state_label" :color="tone(s)" variant="subtle" size="sm" />
                   <UBadge v-if="s.mode === 'favorite'" label="priority" icon="i-lucide-star" color="warning" variant="subtle" size="sm" />
                   <UBadge v-if="s.picked" label="you picked this stream" color="primary" variant="subtle" size="sm" />
                 </div>
                 <p v-if="s.live" class="mt-0.5 truncate text-xs text-muted">
-                  {{ s.viewers.toLocaleString() }} viewers · {{ s.title }}
+                  {{ s.viewers.toLocaleString() }} viewers<template v-if="s.profile?.live_since">
+                    · live {{ hoursMinutes(Date.now() / 1000 - s.profile.live_since) }}
+                  </template> · {{ s.title }}
+                </p>
+                <p v-else class="mt-0.5 text-xs text-muted">
+                  {{ s.profile?.last_live ? `Last online ${ago(s.profile.last_live)}` : 'Not seen live yet' }}
                 </p>
               </div>
               <UDropdownMenu :items="menu(s)" :content="{ align: 'end' }">
@@ -228,7 +244,32 @@ function tone(s: Streamer) {
               </p>
             </div>
 
-            <dl class="grid grid-cols-2 gap-2 text-xs">
+            <dl class="grid grid-cols-2 gap-2 text-xs sm:grid-cols-3">
+              <div class="rounded-lg bg-muted/60 p-2">
+                <dt class="text-muted">
+                  Followers
+                </dt>
+                <dd class="font-semibold" :title="s.profile?.followers ? s.profile.followers.toLocaleString() : 'Counted every 6 hours'">
+                  {{ compact(s.profile?.followers) }}
+                </dd>
+              </div>
+              <div class="rounded-lg bg-muted/60 p-2">
+                <dt class="text-muted">
+                  Usual viewers
+                </dt>
+                <dd class="font-semibold" :title="s.profile?.peak_viewers_7d ? `Peak ${s.profile.peak_viewers_7d.toLocaleString()} this week` : 'From the last 7 days'">
+                  {{ s.profile?.avg_viewers_7d ? compact(s.profile.avg_viewers_7d) : '-' }}
+                </dd>
+              </div>
+              <div class="rounded-lg bg-muted/60 p-2">
+                <dt class="text-muted">
+                  Live this week
+                </dt>
+                <dd class="font-semibold">
+                  {{ s.profile?.hours_7d ? `${s.profile.hours_7d} h` : '-' }}<span v-if="s.profile?.streams_7d" class="font-normal text-muted">
+                    in {{ s.profile.streams_7d }} {{ s.profile.streams_7d === 1 ? 'stream' : 'streams' }}</span>
+                </dd>
+              </div>
               <div class="rounded-lg bg-muted/60 p-2">
                 <dt class="text-muted">
                   Recorded this run
