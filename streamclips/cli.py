@@ -142,7 +142,7 @@ def _ig(cfg, args) -> int:
             used, total = client.quota()
             print(f"@{acc.get('username')}: {acc.get('followers_count', '?')} followers, {acc.get('media_count', '?')} posts. "
                   f"Published in the last 24 h: {used} of {total}. Publishing enabled: {icfg['enabled']}, "
-                  f"automatic: {icfg['auto_publish']}.")
+                  f"automatic: {_auto_mode(cfg, 'instagram')}.")
             return 0
         if args.ig_cmd == "publish":
             if not args.candidate:
@@ -178,6 +178,14 @@ def _ig(cfg, args) -> int:
     return 2
 
 
+def _auto_mode(cfg, key: str) -> str:
+    """<platform>.auto_publish as it applies now (posting while away can make it "all")."""
+    from . import autopost
+
+    mode = autopost.modes(db.connect(cfg["paths"]["state_db"]), cfg)[key]
+    return mode if mode == cfg[key]["auto_publish"] else f"{mode} (posting while away; config: {cfg[key]['auto_publish']})"
+
+
 def _fb(cfg, args) -> int:
     """`clips fb status|publish`: Facebook Reels through the Page of `clips ig login`."""
     from . import facebook, instagram
@@ -187,7 +195,7 @@ def _fb(cfg, args) -> int:
         if args.fb_cmd == "status":
             page = client.page_info()
             print(f"Page '{page.get('name')}'. Publishing enabled: {cfg['facebook']['enabled']}, "
-                  f"automatic: {cfg['facebook']['auto_publish']}.")
+                  f"automatic: {_auto_mode(cfg, 'facebook')}.")
             return 0
         if args.fb_cmd == "publish":
             if not args.candidate:

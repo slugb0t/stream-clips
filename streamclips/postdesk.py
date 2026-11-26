@@ -16,7 +16,7 @@ import urllib.parse
 from datetime import datetime
 from pathlib import Path
 
-from . import analytics, cleanup, db, facebook, instagram, posts, publish, taste, topclips
+from . import analytics, autopost, cleanup, db, facebook, instagram, posts, publish, taste, topclips
 
 STATUS_TABS = [("review", "To review"), ("held", "Held back"), ("approved", "Approved"), ("auto_picked", "Auto-picked"), ("posted", "Posted"),
                ("rejected", "Rejected"), ("undrafted", "No draft yet"), ("all", "All")]
@@ -643,7 +643,8 @@ def handle_action(app, cid: str, form: dict, source: str) -> tuple[bool, str]:
                   status_at=now, updated_at=now, planned_as=publish.planned_as(p), **fields)
         taste.rescore(conn, cfg, c["login"])
         # Instagram or Facebook still to post it by themselves: clean-up deletes the video after that
-        waiting = publish.pending(cfg, conn.execute("SELECT * FROM posts WHERE candidate_id=?", (cid,)).fetchone(), now)
+        waiting = publish.pending(cfg, conn.execute("SELECT * FROM posts WHERE candidate_id=?", (cid,)).fetchone(), now,
+                                  autopost.modes(conn, cfg, now))
         if waiting:
             return True, f"done; the video is deleted once {' and '.join(publish.LABELS[k] for k in waiting)} posted it"
         freed = cleanup.purge_now(conn, cfg, cid, "done")
