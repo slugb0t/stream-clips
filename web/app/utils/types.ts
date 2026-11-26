@@ -447,15 +447,33 @@ export interface ScoutCard {
   moments_per_h: number | null
   top_clip: { id: string, views: number, title: string } | null
   free_share: number | null
-  live: { viewers: number, title: string } | null
+  /** other: the scouted category they are live in, when it is not this tab's */
+  live: { viewers: number, title: string, other: string | null } | null
   last_seen: number | null
   removed_before: boolean
   why: string[]
   quiet?: boolean
   beaten_by?: number
+  /** watched streamers: recorded when live in this tab's category */
+  recorded_here?: boolean
+}
+
+/** A category Find streamers scouts: one tab each. */
+export interface ScoutCategory {
+  id: string
+  name: string
+  label: string
 }
 
 export interface Scout {
+  /** the tab shown: one of scouted */
+  category: string | null
+  /** its first look at Twitch's top clips has not run yet */
+  sweeping: boolean
+  scouted: ScoutCategory[]
+  max_scouted: number
+  /** what the watched streamers were live in last, for quick picks */
+  streamer_games: Category[]
   days: number
   label: string
   early: boolean

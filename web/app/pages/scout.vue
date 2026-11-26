@@ -1,16 +1,35 @@
 <script setup lang="ts">
-import type { Scout, ScoutCard } from '~/utils/types'
+import type { Category, Scout, ScoutCard } from '~/utils/types'
 import { ago, compact } from '~/utils/text'
 
-// Find streamers: who streams the category on Twitch a lot, gets clipped a lot and is live when
-// a recorder is free, scored against everyone seen (your streamers included). Suggestions only:
-// Add opens the usual Add drawer with the login filled in.
+// Find streamers: who streams a category on Twitch a lot, gets clipped a lot and is live when a
+// recorder is free, scored against everyone seen (your streamers included). One tab per scouted
+// category, each sampled on its own. Suggestions only: Add opens the usual Add drawer with the
+// login filled in and the tab's category picked.
 const api = useApi()
+const route = useRoute()
+const router = useRouter()
 const days = ref('7')
+const category = ref(typeof route.query.category === 'string' ? route.query.category : '')
 const liveOnly = ref(false)
-const { data, error, refresh, status } = await useFetch<Scout>('/api/scout', { query: computed(() => ({ days: days.value })) })
+const { data, error, refresh, status } = await useFetch<Scout>('/api/scout', {
+  query: computed(() => ({ days: days.value, ...(category.value ? { category: category.value } : {}) }))
+})
+
+// the tab shown: the server picks the first one when none (or a removed one) is asked for
+const active = computed({
+  get: () => data.value?.category ?? category.value,
+  set: (c: string) => {
+    category.value = c
+  }
+})
+watch(category, (c) => {
+  if (c !== route.query.category) router.replace({ query: { ...route.query, category: c || undefined } })
+})
 
 const DAYS = [{ label: '3 days', value: '3' }, { label: '7 days', value: '7' }, { label: '14 days', value: '14' }]
+const tabs = computed(() => (data.value?.scouted ?? []).map(c => ({ label: c.label, value: c.id })))
+const current = computed(() => data.value?.scouted.find(c => c.id === data.value?.category) ?? null)
 const shown = computed(() => (data.value?.suggestions ?? []).filter(s => !liveOnly.value || s.live))
 const liveCount = computed(() => (data.value?.suggestions ?? []).filter(s => s.live).length)
 
@@ -19,6 +38,31 @@ const addLogin = ref('')
 function add(s: ScoutCard) {
   addLogin.value = s.login
   adding.value = true
+}
+
+// the categories to scout: the tabs
+const catsOpen = ref(false)
+const draft = ref<Category[]>([])
+const savingCats = ref(false)
+function editCategories() {
+  draft.value = (data.value?.scouted ?? []).map(c => ({ id: c.id, name: c.name }))
+  catsOpen.value = true
+}
+const catSuggestions = computed(() => [data.value?.default_category, ...(data.value?.categories ?? []), ...(data.value?.streamer_games ?? [])])
+const tooMany = computed(() => draft.value.length > (data.value?.max_scouted ?? 6))
+async function saveCategories() {
+  savingCats.value = true
+  const res = await api.post<{ ok: boolean, message: string }>('/api/scout', { action: 'categories', categories: draft.value })
+  savingCats.value = false
+  if (res?.ok) {
+    api.done(res.message)
+    catsOpen.value = false
+    const ids = draft.value.map(c => c.id)
+    const fresh = ids.find(id => !data.value?.scouted.some(c => c.id === id))
+    const next = fresh ?? (ids.includes(active.value) ? active.value : ids[0] ?? '')
+    if (next !== active.value) category.value = next // jump to the one just added (the query change reloads)
+    else refresh()
+  }
 }
 
 const busy = ref<string | null>(null)
@@ -46,6 +90,15 @@ function scoreColor(n: number) {
       </template>
     </PageHeader>
     <PageBody>
+      <div v-if="data" class="flex items-center gap-2">
+        <div class="min-w-0 flex-1 overflow-x-auto">
+          <UTabs v-if="tabs.length > 1" v-model="active" :items="tabs" :content="false" class="w-max min-w-full" />
+          <p v-else class="text-sm font-semibold">
+            {{ current?.name }}
+          </p>
+        </div>
+        <UButton label="Categories" icon="i-lucide-list-plus" size="sm" color="neutral" variant="outline" class="shrink-0" @click="editCategories" />
+      </div>
       <div class="flex flex-wrap items-center gap-3">
         <UTabs v-model="days" :items="DAYS" :content="false" size="sm" class="min-w-0" />
         <USwitch v-model="liveOnly" :label="`Live now${liveCount ? ` (${liveCount})` : ''}`" />
@@ -81,7 +134,7 @@ function scoreColor(n: number) {
             <span class="text-xs text-muted">{{ data.considered }} streamers seen</span>
           </SectionTitle>
           <div v-if="!shown.length" class="rounded-xl border border-dashed border-default p-6 text-center text-sm text-muted">
-            {{ liveOnly ? 'None of the suggestions is live right now.' : 'No suggestions yet.' }}
+            {{ liveOnly ? 'None of the suggestions is live right now.' : data.sweeping ? `The first look at ${data.label} on Twitch runs within 10 minutes.` : 'No suggestions yet.' }}
           </div>
           <div class="grid grid-cols-1 gap-3 lg:grid-cols-2">
             <div v-for="s in shown" :key="s.login" class="space-y-2 rounded-xl border border-default bg-elevated/40 p-3">
@@ -97,7 +150,7 @@ function scoreColor(n: number) {
                   </p>
                   <p class="flex flex-wrap items-center gap-1.5 text-xs text-muted">
                     <span v-if="s.live" class="inline-flex items-center gap-1 font-medium text-error">
-                      <span class="size-1.5 rounded-full bg-error" />Live, {{ compact(s.live.viewers) }} watching
+                      <span class="size-1.5 rounded-full bg-error" />Live{{ s.live.other ? ` in ${s.live.other}` : '' }}, {{ compact(s.live.viewers) }} watching
                     </span>
                     <span v-else-if="s.last_seen">seen {{ ago(s.last_seen) }}</span>
                     <UBadge v-if="s.removed_before" label="Watched before" color="neutral" variant="outline" size="sm" />
@@ -171,6 +224,9 @@ function scoreColor(n: number) {
                   <span class="font-medium">{{ s.name }}</span>
                   <span v-if="s.live" class="size-1.5 rounded-full bg-error" aria-label="live" />
                   <UBadge v-if="s.quiet" label="Quiet this week" color="warning" variant="subtle" size="sm" />
+                  <NuxtLink v-if="s.recorded_here === false" to="/streamers">
+                    <UBadge :label="`Not recorded in ${data.label}`" color="neutral" variant="outline" size="sm" />
+                  </NuxtLink>
                   <UBadge v-if="(s.beaten_by ?? 0) >= 5" :label="`${s.beaten_by} suggestions score higher`" color="neutral" variant="subtle" size="sm" />
                 </p>
                 <p class="text-xs text-muted">
@@ -211,7 +267,39 @@ function scoreColor(n: number) {
       :in-use="data.categories"
       :full="data.full"
       :initial-login="addLogin"
+      :initial-categories="current ? [{ id: current.id, name: current.name }] : undefined"
       @added="refresh()"
     />
+
+    <UDrawer
+      v-model:open="catsOpen"
+      title="Categories to scout"
+      :description="`Each one is sampled on its own and gets its own tab. Up to ${data?.max_scouted ?? 6}.`"
+    >
+      <template #body>
+        <div class="space-y-3 pb-[env(safe-area-inset-bottom)]">
+          <CategoryPicker v-model="draft" :suggestions="catSuggestions" />
+          <p v-if="tooMany" class="text-xs text-error">
+            At most {{ data?.max_scouted ?? 6 }} categories.
+          </p>
+          <p class="text-xs text-muted">
+            A new category shows Twitch's top clips of the past week within 10 minutes, and hours fill in from then on.
+            Removing one stops sampling it. Scouting records nothing: who gets recorded, and in which categories, stays on the Streamers page.
+          </p>
+        </div>
+      </template>
+      <template #footer>
+        <div class="flex gap-2 pb-[env(safe-area-inset-bottom)]">
+          <UButton label="Cancel" color="neutral" variant="ghost" class="flex-1 justify-center" @click="catsOpen = false" />
+          <UButton
+            label="Save"
+            class="flex-1 justify-center"
+            :disabled="!draft.length || tooMany"
+            :loading="savingCats"
+            @click="saveCategories"
+          />
+        </div>
+      </template>
+    </UDrawer>
   </div>
 </template>

@@ -176,8 +176,9 @@ def edit_category(conn, cid: str, short: str | None, tag: str | None, by: str) -
     return True, f"{row['name']}: saved"
 
 
-def _verify_categories(conn, helix, picked) -> tuple[list[dict] | None, str]:
-    """[{"id", "name"}] checked against Twitch; names come from Twitch, not from the page."""
+def verify_categories(conn, helix, picked, known: dict | None = None) -> tuple[list[dict] | None, str]:
+    """[{"id", "name"}] checked against Twitch; names come from Twitch, not from the page. known:
+    id -> name already checked (the categories table counts too), so only new ids ask Twitch."""
     ids = []
     for c in picked if isinstance(picked, list) else []:
         cid = str((c.get("id") if isinstance(c, dict) else c) or "").strip()
@@ -187,7 +188,7 @@ def _verify_categories(conn, helix, picked) -> tuple[list[dict] | None, str]:
         return None, "pick at least one category"
     if len(ids) > MAX_CATEGORIES:
         return None, f"at most {MAX_CATEGORIES} categories"
-    known = {r["id"]: r["name"] for r in conn.execute(
+    known = {k: v for k, v in (known or {}).items() if k in ids} | {r["id"]: r["name"] for r in conn.execute(
         f"SELECT id, name FROM categories WHERE id IN ({','.join('?' * len(ids))})", ids)}
     missing = [i for i in ids if i not in known]
     if missing:
@@ -211,7 +212,7 @@ def set_categories(conn, cfg, helix, login: str, picked, by: str) -> tuple[bool,
     login = normalize_login(login) or ""
     if not conn.execute("SELECT 1 FROM channels WHERE login=? AND enabled=1", (login,)).fetchone():
         return False, "unknown streamer"
-    cats, err = _verify_categories(conn, helix, picked)
+    cats, err = verify_categories(conn, helix, picked)
     if cats is None:
         return False, err
     with db.tx(conn):
@@ -302,7 +303,7 @@ def add(conn, cfg, helix, raw, picked, by: str) -> tuple[bool, str]:
     if conn.execute("SELECT COUNT(*) FROM channels WHERE enabled=1").fetchone()[0] >= MAX_STREAMERS:
         return False, f"the watch list is full ({MAX_STREAMERS} streamers)"
     d = default_category(conn)
-    cats, err = _verify_categories(conn, helix, picked if picked else ([d] if d else []))
+    cats, err = verify_categories(conn, helix, picked if picked else ([d] if d else []))
     if cats is None:
         return False, err
     now = time.time()

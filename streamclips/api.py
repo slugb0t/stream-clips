@@ -256,7 +256,13 @@ def scout_page(app, q: dict) -> dict:
     days_q = _q(q, "days", "7")
     days = float(days_q) if days_q in ("3", "7", "14") else 7.0
     conn = app.conn()
-    out = scout.table(conn, app.cfg, days)
+    out = scout.table(conn, app.cfg, days, category=_q(q, "category") or None)
+    # the tabs, and for the categories drawer: what the watched streamers were live in last
+    out["scouted"] = [{"id": c["id"], "name": c["name"], "label": c["label"]} for c in scout.scouted(conn, app.cfg)]
+    out["max_scouted"] = scout.MAX_SCOUTED
+    out["streamer_games"] = [{"id": r["game_id"], "name": r["game_name"]} for r in conn.execute(
+        "SELECT game_id, MAX(game_name) AS game_name FROM channels WHERE enabled=1 AND game_id IS NOT NULL "
+        "AND game_id<>'' AND game_name IS NOT NULL GROUP BY game_id ORDER BY COUNT(*) DESC, game_name")]
     # for the Add drawer: the default category, the categories in use, whether the list is full
     out["default_category"] = watch.default_category(conn)
     out["categories"] = [{"id": c["id"], "name": c["name"]} for c in watch.all_categories(conn)]
@@ -270,6 +276,11 @@ def scout_action(app, body: dict) -> tuple[int, dict]:
         ok, msg = scout.hide(app.conn(), login, str(body.get("source") or SOURCE)[:40])
     elif action == "unhide":
         ok, msg = scout.unhide(app.conn(), login)
+    elif action == "categories":
+        try:
+            ok, msg = scout.set_scouted(app.conn(), app.cfg, app.helix(), body.get("categories"), SOURCE)
+        except Exception as exc:  # Twitch unreachable while checking a new category
+            return 502, {"ok": False, "message": f"Twitch check failed ({type(exc).__name__}); try again in a minute"}
     else:
         ok, msg = False, "unknown action"
     return (200 if ok else 400), {"ok": ok, "message": msg}
