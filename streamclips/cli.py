@@ -270,6 +270,7 @@ def main(argv=None) -> int:
     sp.add_argument("--clips", action="store_true", help="also fetch the Twitch clips now")
     sp.add_argument("--show", action="store_true", help="only print the current suggestions; fetch nothing")
     sp.add_argument("--days", type=float, default=7)
+    sp.add_argument("--category", help="Twitch category id of the list to show (default: the first scouted)")
     sp = sub.add_parser("layout", help="each streamer's measured webcam; --measure asks for a new measurement")
     sp.add_argument("--measure", metavar="LOGIN")
     sp = sub.add_parser("candidates")
@@ -422,8 +423,9 @@ def main(argv=None) -> int:
             if st and not args.if_due:
                 print(json.dumps(st))
         if args.show or not args.if_due:
-            t = scout.table(conn, cfg, days=args.days)
-            print(f"sampled {t['sampled_h']} h{' (early: scored on clip moments and viewers)' if t['early'] else ''}; "
+            t = scout.table(conn, cfg, days=args.days, category=args.category)
+            print("scouted: " + ", ".join(f"{c['label']} ({c['id']})" for c in scout.scouted(conn, cfg)))
+            print(f"{t['label']}: sampled {t['sampled_h']} h{' (early: scored on clip moments and viewers)' if t['early'] else ''}; "
                   f"{t['considered']} streamers considered")
             for s in t["suggestions"][:15]:
                 print(f"  {s['score']:>3}  {s['login']:20} {'; '.join(s['why'])}")

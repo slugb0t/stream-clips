@@ -8,7 +8,7 @@ import sqlite3
 import time
 from pathlib import Path
 
-SCHEMA_VERSION = 9
+SCHEMA_VERSION = 10
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT, updated_at REAL);
@@ -228,6 +228,12 @@ CREATE INDEX IF NOT EXISTS scout_clips_login ON scout_clips(login, created_at);
 CREATE TABLE IF NOT EXISTS scout_users (login TEXT PRIMARY KEY, user_id TEXT, name TEXT, image TEXT, type TEXT,
                                         fetched_at REAL);
 CREATE TABLE IF NOT EXISTS scout_hidden (login TEXT PRIMARY KEY, at REAL, by TEXT);
+-- The categories the Find streamers page scouts, each sampled on its own (scout.py). added_at: from
+-- when its sampled hours count (NULL: the first one, since sampling began); swept_at: when its
+-- first look at Twitch's top clips ran (NULL: not yet).
+CREATE TABLE IF NOT EXISTS scout_categories (id TEXT PRIMARY KEY, name TEXT, added_at REAL, added_by TEXT,
+                                             swept_at REAL);
+CREATE INDEX IF NOT EXISTS scout_samples_game ON scout_samples(game_id, t);
 -- the clip editor (editor.py): the requested edit, and the one the clip's files hold (applied)
 CREATE TABLE IF NOT EXISTS clip_edits (
   candidate_id TEXT PRIMARY KEY, state TEXT, edit TEXT, applied TEXT, base_layout TEXT, info TEXT, error TEXT,

@@ -5,8 +5,15 @@ import { errorText } from '~/utils/text'
 
 // Add a streamer to the watch list: check the Twitch account (it must exist), pick the categories
 // they are recorded in (the default one, GTA VI, to start), then start watching.
-// From Find streamers it opens with a login already filled in and checked (initialLogin).
-const props = defineProps<{ defaultCategory: Category | null, inUse: Category[], full: boolean, initialLogin?: string }>()
+// From Find streamers it opens with a login already filled in and checked (initialLogin), and
+// the category of the tab it came from picked (initialCategories).
+const props = defineProps<{
+  defaultCategory: Category | null
+  inUse: Category[]
+  full: boolean
+  initialLogin?: string
+  initialCategories?: Category[]
+}>()
 const open = defineModel<boolean>('open', { required: true })
 const emit = defineEmits<{ added: [] }>()
 
@@ -30,7 +37,8 @@ watch(open, (o) => {
   if (o) {
     login.value = props.initialLogin ?? ''
     user.value = null
-    picked.value = props.defaultCategory ? [{ ...props.defaultCategory }] : []
+    const start = props.initialCategories?.length ? props.initialCategories : props.defaultCategory ? [props.defaultCategory] : []
+    picked.value = start.map(c => ({ id: c.id, name: c.name }))
     if (login.value) check()
   }
 }, { immediate: true })

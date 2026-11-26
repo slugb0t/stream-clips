@@ -2,20 +2,27 @@
 and is live when a recorder is free (the Find streamers page). It only suggests; adding a
 streamer is still the owner's choice on that page.
 
+The scouted categories live in the database (scout_categories), chosen on the Find streamers
+page; the first time they are seeded from scout.categories, or the default category (GTA VI).
+Each one is sampled and scored on its own, so a big category (Just Chatting) does not crowd out
+a small one, and each has its own tab on the page.
+
 clips-scout.timer runs `clips scout --if-due` every 10 minutes:
-  - sample: the most watched live streams of the scouted categories (default: the default
-    category, GTA VI) in the scouted languages, one row per stream in scout_samples, and in
-    scout_runs how many recorders were busy at that moment
-  - once a day after scout.daily_at: the past day's Twitch clips of the streamers seen most
-    (and of the watched ones, to compare), for clip moments; on the very first run also the
-    category's top clips of the past scout.sweep_days days, so there is something to show at once
+  - sample: the scout.top_n most watched live streams of each scouted category in the scouted
+    languages, one row per stream in scout_samples, and in scout_runs how many recorders were
+    busy at that moment
+  - a category added on the page gets a first look at its top clips of the past
+    scout.sweep_days days on the next run, so its tab has something to show at once
+  - once a day after scout.daily_at: the past day's Twitch clips of the streamers seen most in
+    each category (and of the watched ones, to compare), for clip moments
   - old rows go after scout.keep_days
 
-Scoring (table()) over a window of days, per streamer: hours seen live in the category, days,
-typical viewers, clip moments (several clips of one moment count once, topclips.moments) and
-moments per hour, the best clip, and the share of their live time with a recorder free. The
-score mixes percentiles of those; while sampling is younger than a day it uses clip moments and
-viewers only.
+Scoring (table()) per category over a window of days, per streamer: hours seen live in the
+category, days, typical viewers, clip moments (several clips of one moment count once,
+topclips.moments) and moments per hour, the best clip, and the share of their live time with a
+recorder free. The score mixes percentiles of those; while the category's sampling is younger
+than a day it uses clip moments and viewers only. A category added later counts its hours from
+when it was added.
 """
 
 from __future__ import annotations
@@ -27,13 +34,15 @@ import time
 from datetime import datetime, timezone
 from zoneinfo import ZoneInfo
 
-from . import db, topclips
+from . import db, topclips, watch
 from .analytics import _pct, human
 
 log = logging.getLogger("clips.scout")
 
 LIVE_FRESH_S = 900  # "live now" if seen in a sample this recent
 USERS_MAX_AGE_S = 7 * 86400
+MAX_SCOUTED = 6  # each adds about scout.top_n rows per sample (roughly 100 MB of samples over keep_days)
+SEEDED = "scout_categories_seeded"
 
 
 def _iso(t: float) -> str:
@@ -49,20 +58,71 @@ def _ts(s: str | None) -> float | None:
         return None
 
 
+def _seed(conn, cfg) -> None:
+    """The first time: scout.categories from the config, else the default category. They count
+    as scouted since sampling began, and as swept if the daily clips already ran."""
+    if db.meta_get(conn, SEEDED):
+        return
+    d = watch.default_category(conn)
+    ids = [str(c).strip() for c in cfg["scout"].get("categories") or [] if str(c).strip()] or ([d["id"]] if d else [])
+    if not ids:
+        return  # the default category is not resolved yet (clips-monitor sets it)
+    first = conn.execute("SELECT MIN(t) FROM scout_runs").fetchone()[0]
+    clips_t = (db.meta_get(conn, "scout_clips_last") or {}).get("t")
+    had_clips = clips_t or conn.execute("SELECT 1 FROM scout_clips LIMIT 1").fetchone()
+    names = {r["id"]: r["name"] for r in conn.execute("SELECT id, name FROM categories")}
+    if d:
+        names.setdefault(d["id"], d["name"])
+    with db.tx(conn):
+        for cid in dict.fromkeys(ids):
+            conn.execute("INSERT OR IGNORE INTO scout_categories(id, name, added_at, added_by, swept_at) "
+                         "VALUES(?,?,NULL,'seed',?)", (cid, names.get(cid, cid), (clips_t or first or 0) if had_clips else None))
+        db.meta_set(conn, SEEDED, {"t": time.time(), "ids": ids, "first_run": first})
+
+
+def scouted(conn, cfg) -> list[dict]:
+    """The scouted categories, oldest first: {"id", "name", "label", "added_at", "swept_at"}."""
+    _seed(conn, cfg)
+    short = {r["id"]: r["short"] for r in conn.execute("SELECT id, short FROM categories")}
+    return [{"id": r["id"], "name": r["name"], "label": short.get(r["id"]) or watch.KNOWN.get(r["name"], (r["name"],))[0],
+             "added_at": r["added_at"], "swept_at": r["swept_at"]}
+            for r in conn.execute("SELECT * FROM scout_categories ORDER BY COALESCE(added_at, 0), name")]
+
+
 def categories(conn, cfg) -> list[str]:
-    ids = [str(c) for c in cfg["scout"].get("categories") or [] if str(c).strip()]
-    if ids:
-        return ids
-    d = (db.meta_get(conn, "category") or {}).get("id")
-    return [str(d)] if d else []
+    return [c["id"] for c in scouted(conn, cfg)]
 
 
-def category_label(conn, cfg) -> str:
-    ids = categories(conn, cfg)
-    if len(ids) != 1:
-        return "these categories"
-    r = conn.execute("SELECT name, short FROM categories WHERE id=?", (ids[0],)).fetchone()
-    return (r["short"] or r["name"]) if r else "the category"
+def set_scouted(conn, cfg, helix, picked, by: str, now: float | None = None) -> tuple[bool, str]:
+    """The Find streamers page's category list. Names come from Twitch; a kept category keeps its
+    samples and start; a removed one stops being sampled (its rows go with scout.keep_days)."""
+    now = now or time.time()
+    before = {c["id"]: c for c in scouted(conn, cfg)}
+    cats, err = watch.verify_categories(conn, helix, picked, {k: c["name"] for k, c in before.items()})
+    if cats is None:
+        return False, err
+    if len(cats) > MAX_SCOUTED:
+        return False, f"at most {MAX_SCOUTED} categories"
+    ids = [c["id"] for c in cats]
+    added = [c for c in cats if c["id"] not in before]
+    removed = [c for cid, c in before.items() if cid not in ids]
+    if not added and not removed:
+        return True, "nothing changed"
+    with db.tx(conn):
+        for c in added:
+            conn.execute("INSERT INTO scout_categories(id, name, added_at, added_by, swept_at) VALUES(?,?,?,?,NULL)",
+                         (c["id"], c["name"], now, by))
+        for c in removed:
+            conn.execute("DELETE FROM scout_categories WHERE id=?", (c["id"],))
+    db.event(conn, "scout_categories", detail={"by": by, "added": [c["name"] for c in added],
+                                               "removed": [c["name"] for c in removed]})
+    parts = []
+    if added:
+        parts.append(f"scouting {', '.join(c['name'] for c in added)} from the next sample (within 10 minutes)")
+    if removed:
+        parts.append(f"stopped scouting {', '.join(c['name'] for c in removed)}")
+    msg = "; ".join(parts)
+    return True, msg[:1].upper() + msg[1:]
 
 
 def _local_day(cfg, t: float) -> str:
@@ -100,9 +160,12 @@ def sample(conn, cfg, helix, now: float | None = None) -> dict:
     watched = {r["login"] for r in rows}
     recording = sum(1 for r in rows if r["desired_capture"])
     slots = int(cfg["capture"]["max_recordings"])
-    try:
-        streams = live_streams(helix, cats, [str(x) for x in sc["languages"]], int(sc["top_n"]))
-    except Exception as exc:  # network, 5xx, auth: note it, try again next time
+    try:  # each category on its own: a big one (Just Chatting) would fill the top_n by itself
+        streams = []
+        for cat in cats:
+            streams += live_streams(helix, [cat], [str(x) for x in sc["languages"]], int(sc["top_n"]))
+    except Exception as exc:  # network, 5xx, auth: note it, try again next time (all or nothing, so no
+        # category counts a sample it has no streams for)
         err = f"{type(exc).__name__}: {exc}"[:300]
         conn.execute("INSERT OR REPLACE INTO scout_runs(t, ok, n, recording, slots, interval_s, err) VALUES(?,0,0,?,?,?,?)",
                      (now, recording, slots, interval, err))
@@ -203,8 +266,42 @@ def _save_users(conn, users: list[dict], now: float) -> None:
               u.get("broadcaster_type") or "", now) for u in users if u.get("login")])
 
 
+def _login_of(conn) -> dict[str, str]:
+    """Twitch user id -> login, from everything scouting and the watch list know."""
+    out = {r["user_id"]: r["login"] for r in conn.execute(
+        "SELECT DISTINCT user_id, login FROM scout_samples WHERE user_id IS NOT NULL")}
+    out.update({r["broadcaster_id"]: r["login"] for r in conn.execute(
+        "SELECT login, broadcaster_id FROM channels WHERE broadcaster_id IS NOT NULL")})
+    out.update({r["user_id"]: r["login"] for r in conn.execute("SELECT login, user_id FROM scout_users")})
+    return out
+
+
+def unswept(conn, cfg) -> list[str]:
+    return [c["id"] for c in scouted(conn, cfg) if c["swept_at"] is None]
+
+
+def sweep_new(conn, cfg, helix, now: float | None = None, login_of: dict | None = None) -> int:
+    """A first look at the top clips of each category not swept yet (added on the page, or the
+    very first run), so its tab has suggestions before a day of samples. Returns clips stored."""
+    sc = cfg["scout"]
+    now = now or time.time()
+    cats = categories(conn, cfg)
+    langs = {str(x).lower() for x in sc["languages"]}
+    login_of = login_of if login_of is not None else _login_of(conn)
+    n = 0
+    for cat in unswept(conn, cfg):
+        found = sweep(helix, cat, now - float(sc["sweep_days"]) * 86400, now, int(sc["sweep_max"]))
+        unknown = [c.get("broadcaster_id") for c in found if c.get("broadcaster_id") not in login_of]
+        users = users_by_id(helix, unknown)
+        _save_users(conn, users, now)
+        login_of.update({u["id"]: u["login"].lower() for u in users})
+        n += _store_clips(conn, found, login_of, cats, langs, now)
+        conn.execute("UPDATE scout_categories SET swept_at=? WHERE id=?", (now, cat))
+    return n
+
+
 def fetch_clips(conn, cfg, helix, now: float | None = None) -> dict:
-    """The daily clips fetch (and, the first time, the category sweep), plus profile pictures."""
+    """The daily clips fetch (and the sweep of categories not swept yet), plus profile pictures."""
     sc = cfg["scout"]
     now = now or time.time()
     cats = categories(conn, cfg)
@@ -212,28 +309,24 @@ def fetch_clips(conn, cfg, helix, now: float | None = None) -> dict:
     last = db.meta_get(conn, "scout_clips_last") or {}
     since = max(float(last["t"]), now - 7 * 86400) if last.get("t") else now - 86400
     stats = {"swept": 0, "streamers": 0, "clips": 0}
-    login_of = {r["user_id"]: r["login"] for r in conn.execute(
-        "SELECT DISTINCT user_id, login FROM scout_samples WHERE user_id IS NOT NULL")}
-    login_of.update({r["broadcaster_id"]: r["login"] for r in conn.execute(
-        "SELECT login, broadcaster_id FROM channels WHERE broadcaster_id IS NOT NULL")})
-    login_of.update({r["user_id"]: r["login"] for r in conn.execute("SELECT login, user_id FROM scout_users")})
-    if conn.execute("SELECT COUNT(*) FROM scout_clips").fetchone()[0] == 0:
-        found = []
-        for cat in cats:
-            found += sweep(helix, cat, now - float(sc["sweep_days"]) * 86400, now, int(sc["sweep_max"]))
-        unknown = [c.get("broadcaster_id") for c in found if c.get("broadcaster_id") not in login_of]
-        users = users_by_id(helix, unknown)
-        _save_users(conn, users, now)
-        login_of.update({u["id"]: u["login"].lower() for u in users})
-        stats["swept"] = _store_clips(conn, found, login_of, cats, langs, now)
+    login_of = _login_of(conn)
+    try:
+        stats["swept"] = sweep_new(conn, cfg, helix, now, login_of)
+    except Exception as exc:  # noqa: BLE001  (the daily clips still run; the sweep is tried again)
+        log.warning("scout sweep failed: %s", exc)
     week = now - 7 * 86400
-    top = conn.execute(
-        "SELECT s.login, MAX(s.user_id) AS uid, SUM(r.interval_s) AS secs FROM scout_samples s JOIN scout_runs r ON r.t=s.t "
-        "WHERE s.t>=? AND s.watched=0 AND s.user_id IS NOT NULL GROUP BY s.login ORDER BY secs DESC LIMIT ?",
-        (week, int(sc["clip_candidates"]))).fetchall()
-    who = [(r["login"], r["uid"]) for r in top]
+    who, seen = [], set()
+    for cat in cats:  # the streamers seen most in each category (one clips call covers all of them)
+        for r in conn.execute(
+                "SELECT s.login, MAX(s.user_id) AS uid, SUM(r.interval_s) AS secs FROM scout_samples s "
+                "JOIN scout_runs r ON r.t=s.t WHERE s.game_id=? AND s.t>=? AND s.watched=0 AND s.user_id IS NOT NULL "
+                "GROUP BY s.login ORDER BY secs DESC LIMIT ?", (cat, week, int(sc["clip_candidates"]))):
+            if r["login"] not in seen:
+                seen.add(r["login"])
+                who.append((r["login"], r["uid"]))
     who += [(r["login"], r["broadcaster_id"]) for r in conn.execute(
-        "SELECT login, broadcaster_id FROM channels WHERE enabled=1 AND broadcaster_id IS NOT NULL")]
+        "SELECT login, broadcaster_id FROM channels WHERE enabled=1 AND broadcaster_id IS NOT NULL")
+        if r["login"] not in seen]
     for login, uid in who:
         try:
             got = topclips.fetch(helix, uid, since, now, int(sc["clip_fetch_max"]))
@@ -271,6 +364,12 @@ def run(conn, cfg, helix, now: float | None = None, if_due: bool = False, clips:
         out["sample"] = sample(conn, cfg, helix, now)
     if clips or (clips is None and clips_due(conn, cfg, now)):
         out["clips"] = fetch_clips(conn, cfg, helix, now)
+    elif unswept(conn, cfg):
+        try:
+            out["swept"] = sweep_new(conn, cfg, helix, now)
+        except Exception as exc:  # noqa: BLE001  (Twitch down: the next run tries again)
+            log.warning("scout sweep failed: %s", exc)
+            out["swept"] = {"error": f"{type(exc).__name__}: {exc}"[:300]}
     prune(conn, cfg, now)
     return out
 
@@ -327,13 +426,18 @@ def _why(m: dict, label: str, early: bool) -> list[str]:
     return out
 
 
-def table(conn, cfg, days: float = 7, now: float | None = None) -> dict:
-    """Everything the Find streamers page shows: suggestions, the watched streamers on the same
-    scale, the hidden ones, and how far sampling has got."""
+def table(conn, cfg, days: float = 7, now: float | None = None, category: str | None = None) -> dict:
+    """Everything the Find streamers page shows for one scouted category (the first one unless
+    given): suggestions, the watched streamers on the same scale, the hidden ones, and how far
+    sampling has got."""
     sc = cfg["scout"]
     now = now or time.time()
-    since = now - float(days) * 86400
-    label = category_label(conn, cfg)
+    cats = scouted(conn, cfg)
+    cat = next((c for c in cats if c["id"] == category), cats[0] if cats else None)
+    cid = cat["id"] if cat else None
+    label = cat["label"] if cat else "the category"
+    # a category added later counts from when it was added
+    since = max(now - float(days) * 86400, float((cat or {}).get("added_at") or 0))
     runs = conn.execute("SELECT MIN(t) AS first, MAX(t) AS last, SUM(interval_s) AS secs FROM scout_runs "
                         "WHERE ok=1 AND t>=?", (since,)).fetchone()
     sampled_h = float(runs["secs"] or 0) / 3600
@@ -346,23 +450,32 @@ def table(conn, cfg, days: float = 7, now: float | None = None) -> dict:
         "SELECT s.login, MAX(s.user_id) AS uid, SUM(r.interval_s) AS secs, "
         "SUM(CASE WHEN r.recording < r.slots THEN r.interval_s ELSE 0 END) AS free_s, "
         "COUNT(DISTINCT CAST((s.t + ?) / 86400 AS INTEGER)) AS days, MAX(s.t) AS seen "
-        "FROM scout_samples s JOIN scout_runs r ON r.t=s.t WHERE s.t>=? GROUP BY s.login", (offset, since))}
+        "FROM scout_samples s JOIN scout_runs r ON r.t=s.t WHERE s.game_id=? AND s.t>=? GROUP BY s.login",
+        (offset, cid, since))}
     # (a bare column next to a single MAX() comes from that row in SQLite: the latest name)
     names = {r["login"]: r["name"] for r in conn.execute(
         "SELECT login, name, MAX(t) FROM scout_samples WHERE t>=? GROUP BY login", (since,))}
+    clip_since = now - float(days) * 86400  # clips are history, not samples: the whole window
     mom = _moments(conn.execute("SELECT id, login, created_at, views, duration, title FROM scout_clips "
-                                "WHERE created_at>=? AND views>=?", (since, int(sc["min_clip_views"]))).fetchall())
+                                "WHERE game_id=? AND created_at>=? AND views>=?",
+                                (cid, clip_since, int(sc["min_clip_views"]))).fetchall())
     channels = {r["login"]: r for r in conn.execute("SELECT login, enabled, resolved_name, display FROM channels")}
     watched = {k for k, r in channels.items() if r["enabled"]}
+    recorded_in = watch.ids_by_login(conn)
+    recorded_here = {k for k in watched if cid in recorded_in.get(k, set())}
     hidden = {r["login"]: r for r in conn.execute("SELECT login, at, by FROM scout_hidden")}
     users = {r["login"]: r for r in conn.execute("SELECT * FROM scout_users")}
+    cat_label = {c["id"]: c["label"] for c in cats}
     live = {}
-    if live_t:
-        live = {r["login"]: {"viewers": r["viewers"], "title": r["title"] or ""}
-                for r in conn.execute("SELECT login, viewers, title FROM scout_samples WHERE t=?", (live_t,))}
+    if live_t:  # live in any scouted category; "other" names it when it is not this one
+        live = {r["login"]: {"viewers": r["viewers"], "title": r["title"] or "",
+                             "other": None if r["game_id"] == cid else cat_label.get(r["game_id"], "another category")}
+                for r in conn.execute("SELECT login, viewers, title, game_id FROM scout_samples WHERE t=?", (live_t,))}
 
     min_h = float(sc["min_hours"]) * min(1.0, sampled_h / (float(days) * 24)) if sampled_h else 0.0
-    logins = set(agg) | set(mom) | watched
+    # your streamers on this tab: the ones recorded in it, and the others seen in it
+    mine_here = recorded_here | (watched & (set(agg) | set(mom)))
+    logins = set(agg) | set(mom) | mine_here
     pool: dict[str, dict] = {}
     for login in logins:
         a = agg.get(login)
@@ -375,12 +488,12 @@ def table(conn, cfg, days: float = 7, now: float | None = None) -> dict:
              "live": live.get(login), "last_seen": a["seen"] if a else None, "user_id": a["uid"] if a else None}
         pool[login] = m
     # typical viewers: median over their samples (only for those who can show up)
-    want = [login for login, m in pool.items() if login in watched or m["hours"] >= min_h or m["moments"]]
+    want = [login for login, m in pool.items() if login in mine_here or m["hours"] >= min_h or m["moments"]]
     for i in range(0, len(want), 500):
         part = want[i:i + 500]
         vals: dict[str, list[int]] = {}
-        for r in conn.execute(f"SELECT login, viewers FROM scout_samples WHERE t>=? AND login IN ({','.join('?' * len(part))})",
-                              (since, *part)):
+        for r in conn.execute(f"SELECT login, viewers FROM scout_samples WHERE game_id=? AND t>=? "
+                              f"AND login IN ({','.join('?' * len(part))})", (cid, since, *part)):
             vals.setdefault(r["login"], []).append(int(r["viewers"] or 0))
         for login, v in vals.items():
             pool[login]["viewers"] = int(statistics.median(v))
@@ -388,7 +501,7 @@ def table(conn, cfg, days: float = 7, now: float | None = None) -> dict:
     def eligible(m: dict) -> bool:
         return (m["hours"] >= min_h and m["hours"] > 0) if not early else (m["hours"] > 0 or m["moments"] > 0)
 
-    scored = [m for m in pool.values() if eligible(m) or m["login"] in watched]
+    scored = [m for m in pool.values() if eligible(m) or m["login"] in mine_here]
     mph = [m["moments_per_h"] or 0.0 for m in scored]
     hrs = [m["hours"] for m in scored]
     vws = [math.log10(1 + m["viewers"]) for m in scored]
@@ -416,19 +529,22 @@ def table(conn, cfg, days: float = 7, now: float | None = None) -> dict:
     shown = [card(m) for m in sugg[:int(sc["show"])]]
     top_scores = [s["score"] for s in shown]
     mine = []
-    for login in sorted(watched):
+    for login in sorted(mine_here):
         m = pool.get(login) or {"login": login, "hours": 0.0, "days": 0, "viewers": 0, "moments": 0, "top_clip": None,
                                 "moments_per_h": None, "free_share": None, "live": None, "last_seen": None}
         m.setdefault("score", 0)
         c = card(m)
-        c["quiet"] = (not early) and m["hours"] < 2
+        c["quiet"] = (not early) and m["hours"] < 2 and login in recorded_here
         c["beaten_by"] = sum(1 for s in top_scores if s > m["score"])
+        c["recorded_here"] = login in recorded_here
         mine.append(c)
     mine.sort(key=lambda m: (-m["score"], m["login"]))
     clips_last = db.meta_get(conn, "scout_clips_last") or {}
-    first = conn.execute("SELECT MIN(t) FROM scout_runs WHERE ok=1").fetchone()[0]
+    first = conn.execute("SELECT MIN(t) FROM scout_runs WHERE ok=1 AND t>=?",
+                         (float((cat or {}).get("added_at") or 0),)).fetchone()[0]
     last_err = conn.execute("SELECT t, err FROM scout_runs WHERE ok=0 ORDER BY t DESC LIMIT 1").fetchone()
     return {
+        "category": cid, "sweeping": bool(cat and cat["swept_at"] is None),
         "days": days, "label": label, "early": early, "sampled_h": round(sampled_h, 1), "min_hours": round(min_h, 1),
         "sampling_since": first, "updated_at": last_t, "clips_at": clips_last.get("t"),
         "error": ({"t": last_err["t"], "error": last_err["err"]} if last_err and (not last_t or last_err["t"] > last_t) else None),
