@@ -27,7 +27,7 @@ from zoneinfo import ZoneInfo
 
 from . import analytics, autopost, caption_text, db, layout, topclips, watch
 from .config import Config
-from .llm import LLMRequestFailed, LLMUnavailable, LocalLLM
+from .llm import LLMRequestFailed, LLMServerCrashed, LLMUnavailable, LocalLLM
 
 log = logging.getLogger("clips.posts")
 
@@ -381,6 +381,7 @@ class PostService:
         self.llm = LocalLLM(cfg["llm"], log_dir / "llm.log" if log_dir.exists() else None)
         self.tz = ZoneInfo(cfg["run"]["timezone"])
         self.backoff_until = 0.0
+        self.crash_retried: set[str] = set()  # clips already tried again after a server crash
 
     def run(self) -> None:
         from . import facebook, instagram, metastats, publish  # they import this module; loaded lazily (cycle)
@@ -502,6 +503,17 @@ class PostService:
         try:
             out = self.llm.chat_json(system, user, schema(pc, game["pool"]), images or None)
         except LLMRequestFailed as exc:
+            if isinstance(exc, LLMServerCrashed) and cand["id"] not in self.crash_retried:
+                # The server crashed under this request, which is rarely the clip's fault: put the
+                # clip back and try it once more. A second crash on it counts as a failed request.
+                self.crash_retried.add(cand["id"])
+                log.warning("caption model crashed on %s, trying it again: %s", cand["id"], exc)
+                if existing is None:
+                    self.conn.execute("DELETE FROM posts WHERE candidate_id=?", (cand["id"],))
+                else:
+                    db.update(self.conn, "posts", "candidate_id", cand["id"], status="regen")
+                self.backoff_until = time.time() + 30
+                return
             # This clip's request failed: keep the row (and any older options) with the error so
             # the service moves on instead of retrying the same clip forever. "Draft now" or
             # "New options" on the review site tries again.
