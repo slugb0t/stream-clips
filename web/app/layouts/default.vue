@@ -34,7 +34,8 @@ const more = [
   { label: 'Status', icon: 'i-lucide-activity', to: '/status' },
   { label: 'Pilot review', icon: 'i-lucide-clipboard-check', to: '/review' },
   { label: 'Miss check', icon: 'i-lucide-scan-search', to: '/eval' },
-  { label: 'Reports', icon: 'i-lucide-file-text', to: '/reports' }
+  { label: 'Reports', icon: 'i-lucide-file-text', to: '/reports' },
+  { label: 'Settings', icon: 'i-lucide-settings', to: '/settings' }
 ]
 const sideItems = computed<NavigationMenuItem[][]>(() => [
   main.value.map(m => ({ label: m.label, icon: m.icon, to: m.to, badge: m.badge || undefined, active: m.match(route.path) })),
