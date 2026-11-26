@@ -273,7 +273,7 @@ def filter_words(snippet: Path, words: list[dict], rcfg: dict, scfg: dict) -> di
     """Split transcript words into kept (streamer) and dropped (game) with per-run evidence."""
     runs = speech_runs(words)
     if not runs:
-        return {"kept": [], "runs": [], "mode": scfg["mode"]}
+        return {"kept": [], "runs": [], "mode": scfg["mode"], "lip_source": "no speech"}
     a0 = max(0.0, runs[0][0]["start"] - 1.0)
     a1 = runs[-1][-1]["end"] + 1.0
     subs = subtitle_text(snippet, runs, scfg["game_subtitle_box"], a0, a1)
