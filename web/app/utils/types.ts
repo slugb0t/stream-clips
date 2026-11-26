@@ -51,6 +51,8 @@ export interface PostsList {
   sorts: Tag[]
   filters: PostFilters
   shortlist: Shortlist | null
+  /** {login: Twitch avatar url} for the streamers in this page of the list */
+  avatars?: Record<string, string>
 }
 
 /** The day's shortlist: only the best clips of each day wait for review. */

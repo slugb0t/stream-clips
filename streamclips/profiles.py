@@ -87,6 +87,15 @@ def _week(conn, logins: list[str], now: float) -> dict[str, dict]:
     return out
 
 
+def avatars(conn, logins) -> dict[str, str]:
+    """{login: avatar url} from the stored Twitch profiles; logins without one are left out."""
+    logins = sorted(set(logins))
+    if not logins:
+        return {}
+    rows = conn.execute(f"SELECT login, image FROM scout_users WHERE login IN ({','.join('?' * len(logins))})", logins)
+    return {r[0]: r[1] for r in rows if r[1]}
+
+
 def view(conn, logins: list[str] | None = None, now: float | None = None) -> dict[str, dict]:
     """{login: {avatar, name, partner, followers, followers_t, last_live, live_since, hours_7d,
     streams_7d, avg_viewers_7d, peak_viewers_7d}} for the watched streamers."""
