@@ -1,6 +1,6 @@
 """Streamers page (/streamers): who is recorded, who waits for a slot, and the owner's controls.
 
-Per streamer: favorite / auto / never, "Record instead of X" while waiting for a slot, "Stop for
+Per streamer: Auto / Priority / Off (control.MODES), "Record instead of X" while waiting for a slot, "Stop for
 this stream" while recording, what the owner's approvals and rejections do to that streamer's
 clip budget and slot share (taste.py), and where their webcam was last measured (layout.py).
 The monitor applies changes on its next poll.
@@ -24,10 +24,39 @@ STATE_LABEL = {
 }
 
 def state_label(state: str, game: str | None = None) -> str:
-    """"Live in Minecraft" when the game is known, else the plain label."""
-    if state == "eligible" and game:
+    """"Live in Minecraft" when the game is known (in their category or another one), else the plain label."""
+    if state in ("eligible", "other_category") and game:
         return f"Live in {game}"
     return STATE_LABEL.get(state, state)
+
+
+# Live states where Record (Status page) gives the streamer a slot for this stream. A stream in
+# another category first gets that category added to their list (record()).
+RECORDABLE = ("eligible", "waiting_capacity", "skipped_by_owner", "other_category")
+
+
+def record(app, login: str, by: str) -> tuple[bool, str]:
+    """Record this stream now: top priority until it ends (control.record_now, which also undoes
+    Stop for this stream). Live in a category they are not recorded in: add it to their list first,
+    since the monitor only records a streamer in their own categories."""
+    conn = app.conn()
+    ch = conn.execute("SELECT * FROM channels WHERE login=? AND enabled=1", (login,)).fetchone()
+    if ch is None:
+        return False, "unknown streamer"
+    if not (ch["live"] and ch["stream_id"]):
+        return False, f"{login} is not live"
+    if (control.load(conn).get(login) or {}).get("mode") == "never":
+        return False, f"{login} is set to Off: switch them to Auto on the Streamers page first"
+    added = ""
+    if ch["game_id"] and ch["game_id"] not in watch.ids_by_login(conn).get(login, set()):
+        ok, msg = watch.join_category(conn, app.cfg, login, ch["game_id"], ch["game_name"], by)
+        if not ok:
+            return False, msg
+        added = f", {ch['game_name']} added to their categories"
+    elif not ch["game_id"] and ch["state"] == "other_category":
+        return False, f"{login} is live without a category on Twitch"
+    ok, msg = control.record_now(conn, login, by)
+    return ok, (f"{login}: recording this stream within a minute{added}" if ok else msg)
 
 
 CSS = """
@@ -103,7 +132,7 @@ def page(app, msg: str = "") -> tuple[str, str]:
         if p.get("swap_in") and p["swap_in"] == r["stream_id"]:
             extra.append("you picked this stream")
         if p.get("mode") == "favorite":
-            extra.append("favorite")
+            extra.append("priority")
         live = (f" · {r['viewers'] or 0:,} viewers" if r["live"] else "")
         title = html.escape((r["title"] or "")[:90]) if r["live"] else ""
         budget = taste.channel_budget(base, t["factor"])
@@ -158,8 +187,8 @@ def page(app, msg: str = "") -> tuple[str, str]:
                f"Timing tags (setup missing, slow start, payoff missing, drags on) are counted for a later change to where "
                f"clips start and end; they do not move the cuts yet.</p>")
     body = (f"<style>{CSS}</style><h1>Streamers</h1>{note}"
-            f"<p class=mut>{len(recording)} of {slots} recording slots in use. <b>Favorite</b> streamers get a slot first "
-            f"whenever they are live in one of their categories; <b>Never</b> is never recorded. \"Record instead\" and \"Stop for this stream\" last "
+            f"<p class=mut>{len(recording)} of {slots} recording slots in use. <b>Priority</b> streamers get a slot first "
+            f"whenever they are live in one of their categories; <b>Off</b> is never recorded. \"Record instead\" and \"Stop for this stream\" last "
             f"until that stream ends. Changes apply within about {poll} seconds. Your approvals, rejections and ratings set each "
             f"streamer's clip budget and share of recording time.</p><p class=mut>Add or remove streamers and choose their "
             f"categories on the app's Streamers page.</p>{''.join(out)}{learned}")
@@ -193,6 +222,8 @@ def handle(app, form: dict, source: str) -> tuple[bool, str]:
         return control.skip(conn, login, source)
     if action == "record_now":
         return control.record_now(conn, login, source)
+    if action == "record":
+        return record(app, login, source)
     if action == "clear":
         return control.clear(conn, login, source)
     if action == "measure":

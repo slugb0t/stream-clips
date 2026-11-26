@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useMediaQuery } from '@vueuse/core'
 import type { Category, Scout, ScoutCard } from '~/utils/types'
 import { ago, compact } from '~/utils/text'
 
@@ -40,7 +41,8 @@ function add(s: ScoutCard) {
   adding.value = true
 }
 
-// the categories to scout: the tabs
+// the categories to scout: the tabs (a side pane on desktop, a bottom drawer on phones)
+const wide = useMediaQuery('(min-width: 1024px)')
 const catsOpen = ref(false)
 const draft = ref<Category[]>([])
 const savingCats = ref(false)
@@ -273,12 +275,14 @@ function scoreColor(n: number) {
 
     <UDrawer
       v-model:open="catsOpen"
+      :direction="wide ? 'right' : 'bottom'"
       title="Categories to scout"
       :description="`Each one is sampled on its own and gets its own tab. Up to ${data?.max_scouted ?? 6}.`"
+      :ui="{ content: wide ? 'w-[30rem] max-w-full' : 'max-h-[92dvh]' }"
     >
       <template #body>
         <div class="space-y-3 pb-[env(safe-area-inset-bottom)]">
-          <CategoryPicker v-model="draft" :suggestions="catSuggestions" />
+          <CategoryPicker v-model="draft" :suggestions="catSuggestions" top />
           <p v-if="tooMany" class="text-xs text-error">
             At most {{ data?.max_scouted ?? 6 }} categories.
           </p>

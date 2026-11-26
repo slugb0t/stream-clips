@@ -297,6 +297,8 @@ export interface Category {
   name: string
   short?: string
   tag?: string
+  /** Twitch box art, from the category search and the top categories */
+  box_art?: string
 }
 export interface CategoryInUse extends Category {
   short: string
@@ -319,7 +321,7 @@ export interface Streamers {
   slots: number
   used: number
   poll_s: number
-  modes: Tag[]
+  modes: (Tag & { hint: string })[]
   learned: { n_good: number, n_bad: number, good: (Tag & { n: number })[], bad: (Tag & { n: number })[] }
 }
 
@@ -334,6 +336,10 @@ export interface ChannelStatus {
   last_segment_age_s: number | null
   last_chat_age_s: number | null
   latency_s: number | null
+  /** the categories they are recorded in */
+  categories: string[]
+  /** live and not recording: Record can give this stream a slot */
+  record: boolean
 }
 export interface Status {
   now: number

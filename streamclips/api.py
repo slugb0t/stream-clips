@@ -497,7 +497,7 @@ def streamers(app) -> dict:
             "removing": removing, "max_streamers": watch.MAX_STREAMERS, "default_category": default,
             "categories": watch.all_categories(conn),
             "poll_s": int(cfg["twitch"]["poll_interval_s"]),
-            "modes": [{"key": k, "label": v} for k, v in control.MODES],
+            "modes": [{"key": k, "label": v, "hint": control.MODE_HINTS[k]} for k, v in control.MODES],
             "learned": {"n_good": s["n_good"], "n_bad": s["n_bad"], "good": top(s["good"]), "bad": top(s["bad"])}}
 
 
@@ -528,8 +528,35 @@ def twitch_categories(app, q: dict) -> tuple[int, dict]:
     for g in found:
         if g.get("id") and g["id"] not in seen:
             seen.add(g["id"])
-            out.append({"id": g["id"], "name": g.get("name") or ""})
+            out.append({"id": g["id"], "name": g.get("name") or "", "box_art": box_art(g.get("box_art_url"), 60, 80)})
     return 200, {"categories": out[:10]}
+
+
+def box_art(url: str | None, w: int, h: int) -> str:
+    """Twitch's box art URL template ({width}x{height}) at a size; "" when Twitch gave none."""
+    return (url or "").replace("{width}", str(w)).replace("{height}", str(h))
+
+
+TOP_TTL_S = 1800
+_top: dict = {}
+
+
+def twitch_top(app) -> tuple[int, dict]:
+    """Twitch's top categories right now with their box art (the category picker's grid), kept for
+    half an hour: the order barely moves and every open picker would ask Twitch again."""
+    now = time.time()
+    if _top and now - _top["t"] < TOP_TTL_S:
+        return 200, {"categories": _top["categories"]}
+    try:
+        games = app.helix().top_games(48)
+    except Exception as exc:  # Twitch unreachable, token missing: an older list beats none
+        if _top:
+            return 200, {"categories": _top["categories"]}
+        return 502, {"error": f"Twitch top categories failed ({type(exc).__name__}); try again in a minute"}
+    cats = [{"id": g["id"], "name": g.get("name") or "", "box_art": box_art(g.get("box_art_url"), 188, 250)}
+            for g in games if g.get("id")]
+    _top.update(t=now, categories=cats)
+    return 200, {"categories": cats}
 
 
 def removal_preview(app, login: str) -> dict | None:
@@ -541,6 +568,16 @@ def removal_preview(app, login: str) -> dict | None:
 
 
 def category_edit(app, cid: str, body: dict) -> tuple[int, dict]:
+    """A category's short name and hashtag, or (action add / remove, login) who is recorded in it."""
+    action = body.get("action")
+    if action in ("add", "remove"):
+        by = str(body.get("source") or SOURCE)[:40]
+        login = str(body.get("login") or "")
+        if action == "add":
+            ok, msg = watch.join_category(app.conn(), app.cfg, login, cid, None, by)
+        else:
+            ok, msg = watch.leave_category(app.conn(), app.cfg, login, cid, by)
+        return (200 if ok else 400), {"ok": ok, "message": msg}
     short = body.get("short")
     tag = body.get("tag")
     ok, msg = watch.edit_category(app.conn(), cid, None if short is None else str(short),
@@ -559,8 +596,12 @@ def status(app) -> dict:
                     for e in conn.execute("SELECT * FROM events ORDER BY id DESC LIMIT 25")]
     st["run_days"] = app.cfg["run"]["days"]
     st["timezone"] = app.cfg["run"]["timezone"]
+    cats = watch.categories_by_login(conn)
+    default = watch.default_category(conn)
     for ch in st["channels"]:
         ch["label"] = streamerdesk.state_label(ch["state"], ch.get("game"))
+        ch["categories"] = [c["name"] for c in cats.get(ch["login"]) or ([default] if default else [])]
+        ch["record"] = ch["state"] in streamerdesk.RECORDABLE and (ch["state"] != "other_category" or bool(ch.get("game")))
     return st
 
 
@@ -780,6 +821,8 @@ def route(app, method: str, path: str, q: dict, body: dict | None = None) -> tup
             return twitch_user(app, q)
         if head == "twitch" and rest == ["categories"]:
             return twitch_categories(app, q)
+        if head == "twitch" and rest == ["top"]:
+            return twitch_top(app)
         if head == "review" and not rest:
             return 200, review(app, q)
         if head == "candidates" and len(rest) == 1:

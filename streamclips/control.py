@@ -1,8 +1,8 @@
 """The owner's recording choices per streamer (the review site's Streamers page).
 
-  mode "auto"      normal: slots go fairly, weighted by taste (taste.py)
-  mode "favorite"  gets a slot first whenever live in the category, taking one from an auto streamer
-  mode "never"     never recorded
+  mode "auto"      shown as Auto: slots go fairly, weighted by taste (taste.py)
+  mode "favorite"  shown as Priority: gets a slot first whenever live in the category, taking one from an auto streamer
+  mode "never"     shown as Off: never recorded
   swap_in          "record this stream now": top priority until that stream ends
   skip             "skip this stream": not recorded until that stream ends
 
@@ -15,7 +15,15 @@ import time
 
 from . import db
 
-MODES = (("auto", "Auto"), ("favorite", "Favorite"), ("never", "Never"))
+# The stored keys stay; the labels and hints are what the Streamers page shows.
+MODES = (("auto", "Auto"), ("favorite", "Priority"), ("never", "Off"))
+MODE_HINTS = {
+    "auto": "Recorded when live in one of their categories and a slot is free. Slots are shared fairly, "
+            "with more time for streamers whose clips you like.",
+    "favorite": "Gets a slot first when live in one of their categories. If every slot is busy, "
+                "an Auto streamer stops to make room.",
+    "never": "Never recorded, even when live in one of their categories.",
+}
 RANK_SWAP, RANK_FAVORITE, RANK_AUTO = 0, 1, 2
 
 
@@ -40,7 +48,7 @@ def set_mode(conn, login: str, mode: str, by: str) -> tuple[bool, str]:
         return False, "unknown streamer"
     _upsert(conn, login, by, mode=mode)
     db.event(conn, "owner_choice", login, {"mode": mode, "by": by})
-    return True, f"{login}: {dict(MODES)[mode].lower()}"
+    return True, f"{login}: {dict(MODES)[mode]}"
 
 
 def swap(conn, login_in: str, login_out: str, by: str) -> tuple[bool, str]:

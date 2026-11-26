@@ -215,10 +215,59 @@ def set_categories(conn, cfg, helix, login: str, picked, by: str) -> tuple[bool,
     cats, err = verify_categories(conn, helix, picked)
     if cats is None:
         return False, err
+    return True, _save_current(conn, cfg, login, cats, by)
+
+
+def _current(conn, login: str) -> list[dict]:
+    """A streamer's categories as [{"id", "name"}] (the default one when none are saved)."""
+    mine = categories_by_login(conn).get(login)
+    if mine:
+        return [{"id": c["id"], "name": c["name"]} for c in mine]
+    d = default_category(conn)
+    return [d] if d else []
+
+
+def _save_current(conn, cfg, login: str, cats: list[dict], by: str) -> str:
     with db.tx(conn):
         _set_categories(conn, cfg, login, cats)
         db.event(conn, "streamer_categories", login, {"categories": [c["name"] for c in cats], "by": by})
-    return True, f"{login}: recorded in {', '.join(c['name'] for c in cats)}"
+    return f"{login}: recorded in {', '.join(c['name'] for c in cats)}"
+
+
+def join_category(conn, cfg, login: str, cid, name: str | None, by: str) -> tuple[bool, str]:
+    """Add one category to a streamer's list (the Categories section of the Streamers page, Record
+    on the Status page). name is needed only for a category not stored yet; it comes from Twitch
+    (the stream the monitor saw), not from the page."""
+    login = normalize_login(login) or ""
+    cid = str(cid or "").strip()
+    if not conn.execute("SELECT 1 FROM channels WHERE login=? AND enabled=1", (login,)).fetchone():
+        return False, "unknown streamer"
+    row = conn.execute("SELECT name FROM categories WHERE id=?", (cid,)).fetchone()
+    name = row["name"] if row else (name or "").strip()
+    if not cid.isdigit() or not name:
+        return False, "unknown category"
+    cats = _current(conn, login)
+    if any(c["id"] == cid for c in cats):
+        return True, f"{login} is already recorded in {name}"
+    if len(cats) >= MAX_CATEGORIES:
+        return False, f"{login} already has {MAX_CATEGORIES} categories"
+    return True, _save_current(conn, cfg, login, cats + [{"id": cid, "name": name}], by)
+
+
+def leave_category(conn, cfg, login: str, cid, by: str) -> tuple[bool, str]:
+    """Take one category off a streamer's list. Their last one stays: with none they would fall
+    back to the default category without anyone choosing it."""
+    login = normalize_login(login) or ""
+    cid = str(cid or "").strip()
+    if not conn.execute("SELECT 1 FROM channels WHERE login=? AND enabled=1", (login,)).fetchone():
+        return False, "unknown streamer"
+    cats = _current(conn, login)
+    keep = [c for c in cats if c["id"] != cid]
+    if len(keep) == len(cats):
+        return True, f"{login} is not recorded in that category"
+    if not keep:
+        return False, f"{login} needs at least one category: add another one first"
+    return True, _save_current(conn, cfg, login, keep, by)
 
 
 # -- seed ---------------------------------------------------------------------------------------

@@ -1,7 +1,9 @@
 <script setup lang="ts">
-import type { Status } from '~/utils/types'
+import type { ChannelStatus, Status } from '~/utils/types'
 import { age, dayTime } from '~/utils/text'
 
+const api = useApi()
+const confirm = useConfirm()
 const { data, error, refresh, status } = await useFetch<Status>('/api/status')
 
 const heartbeats = computed(() => Object.entries(data.value?.heartbeats_age_s ?? {}))
@@ -9,7 +11,32 @@ const counts = computed(() => Object.entries(data.value?.candidates_24h ?? {}))
 const diskPct = computed(() => (data.value ? (100 * data.value.disk.raw_gb) / Math.max(1, data.value.disk.raw_quota_gb) : 0))
 
 function stateColor(s: string) {
-  return ({ recording: 'success', waiting_capacity: 'warning', starting: 'warning', metadata_stale: 'error', unresolved: 'error' } as const)[s as 'recording'] ?? 'neutral'
+  return ({ recording: 'success', waiting_capacity: 'warning', starting: 'warning', metadata_stale: 'error', unresolved: 'error', other_category: 'info' } as const)[s as 'recording'] ?? 'neutral'
+}
+
+// Record a live streamer who is not recording: this stream gets a slot until it ends. Live in a
+// category they are not recorded in: that category is added to their list first.
+const recording = ref<string | null>(null)
+let later: ReturnType<typeof setTimeout> | undefined
+onBeforeUnmount(() => clearTimeout(later))
+async function record(c: ChannelStatus) {
+  const other = c.state === 'other_category'
+  const ok = await confirm({
+    title: other ? `Record ${c.login} in ${c.game}?` : `Record ${c.login} now?`,
+    description: (other ? `${c.game} is added to their categories (take it out on the Streamers page). ` : '') +
+      'This stream gets a slot until it ends. If every slot is busy, the recording with the lowest priority stops.',
+    confirmLabel: 'Record'
+  })
+  if (!ok) return
+  recording.value = c.login
+  const res = await api.post<{ ok: boolean, message: string }>('/api/streamers', { action: 'record', login: c.login })
+  recording.value = null
+  if (res?.ok) {
+    api.done(res.message)
+    refresh()
+    clearTimeout(later)
+    later = setTimeout(() => refresh(), 45000) // the monitor starts it on its next poll
+  }
 }
 </script>
 
@@ -49,9 +76,28 @@ function stateColor(s: string) {
                 <span class="flex-1 truncate font-semibold">{{ c.login }}</span>
                 <UBadge :label="c.label" :color="stateColor(c.state)" variant="subtle" size="sm" />
               </div>
-              <p class="mt-1 truncate text-xs text-muted">
-                {{ c.game || '-' }}<span v-if="c.viewers"> · {{ c.viewers.toLocaleString() }} viewers</span>
-              </p>
+              <div class="mt-1 flex items-center gap-2">
+                <p class="min-w-0 flex-1 truncate text-xs text-muted">
+                  <template v-if="c.state === 'other_category'">
+                    Recorded in {{ c.categories.join(', ') || '-' }}
+                  </template>
+                  <template v-else>
+                    {{ c.game || '-' }}
+                  </template>
+                  <span v-if="c.viewers"> · {{ c.viewers.toLocaleString() }} viewers</span>
+                </p>
+                <UButton
+                  v-if="c.record"
+                  label="Record"
+                  icon="i-lucide-circle-dot"
+                  size="xs"
+                  color="error"
+                  variant="soft"
+                  class="-my-1 shrink-0"
+                  :loading="recording === c.login"
+                  @click="record(c)"
+                />
+              </div>
               <p v-if="c.desired" class="text-xs text-muted">
                 Video {{ c.quality || '-' }} {{ age(c.last_segment_age_s) }} · chat {{ age(c.last_chat_age_s) }}
                 <span v-if="c.latency_s !== null"> · latency {{ c.latency_s.toFixed(1) }}s</span>
