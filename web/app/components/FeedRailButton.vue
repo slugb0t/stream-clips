@@ -31,7 +31,7 @@ const FILL = { success: 'bg-success text-white', error: 'bg-error text-white', p
   >
     <span
       class="relative flex size-12 items-center justify-center rounded-full shadow-lg shadow-black/30 transition active:scale-90"
-      :class="on ? FILL[color] : 'bg-black/40 backdrop-blur-md group-hover:bg-black/60'"
+      :class="on ? FILL[color] : 'bg-black/40 backdrop-blur-md group-hover:bg-black/60 lg:bg-white/10 lg:group-hover:bg-white/20'"
     >
       <UIcon :name="loading ? 'i-lucide-loader-circle' : icon" class="size-6" :class="loading ? 'animate-spin' : ''" />
       <span
