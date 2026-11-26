@@ -5,14 +5,21 @@ import { errorText } from '~/utils/text'
 
 // The Twitch categories a streamer is recorded in: the picked ones as chips, quick picks (the
 // default category, what they streamed last, categories other streamers use) and a search on
-// Twitch. At least one stays picked.
-const props = defineProps<{ suggestions?: (Category | null | undefined)[] }>()
+// Twitch. With `top`, Twitch's top categories right now as box art tiles, the way Twitch's Browse
+// page shows them (tap to pick or unpick). At least one stays picked.
+const props = defineProps<{ suggestions?: (Category | null | undefined)[], top?: boolean }>()
 const picked = defineModel<Category[]>({ required: true })
 
 const query = ref('')
 const results = ref<Category[]>([])
 const searching = ref(false)
 const searchError = ref('')
+
+// box art by category id, from the search and the top list, for the chips too
+const art = reactive<Record<string, string>>({})
+function remember(cats: Category[]) {
+  for (const c of cats) if (c.box_art) art[c.id] = c.box_art
+}
 
 const quick = computed(() => {
   const seen = new Set(picked.value.map(c => c.id))
@@ -26,8 +33,12 @@ const quick = computed(() => {
   return out
 })
 
+function isPicked(c: Category) {
+  return picked.value.some(p => p.id === c.id)
+}
+
 function add(c: Category) {
-  if (!picked.value.some(p => p.id === c.id)) picked.value = [...picked.value, { id: c.id, name: c.name }]
+  if (!isPicked(c)) picked.value = [...picked.value, { id: c.id, name: c.name }]
 }
 
 function drop(c: Category) {
@@ -43,6 +54,7 @@ const search = useDebounceFn(async (text: string) => {
   try {
     const res = await $fetch<{ categories: Category[] }>('/api/twitch/categories', { query: { q: text } })
     if (text === query.value) results.value = res.categories
+    remember(res.categories)
     searchError.value = ''
   } catch (e) {
     searchError.value = errorText(e)
@@ -55,6 +67,25 @@ watch(query, (text) => {
   searching.value = text.trim().length >= 2
   search(text)
 })
+
+// Twitch's top categories (the server keeps the list for half an hour)
+const TOP_FIRST = 12
+const topCats = ref<Category[]>([])
+const topError = ref('')
+const topAll = ref(false)
+const topShown = computed(() => (topAll.value ? topCats.value : topCats.value.slice(0, TOP_FIRST)))
+async function loadTop() {
+  topError.value = ''
+  try {
+    topCats.value = (await $fetch<{ categories: Category[] }>('/api/twitch/top')).categories
+    remember(topCats.value)
+  } catch (e) {
+    topError.value = errorText(e)
+  }
+}
+onMounted(() => {
+  if (props.top) loadTop()
+})
 </script>
 
 <template>
@@ -66,8 +97,9 @@ watch(query, (text) => {
         color="primary"
         variant="subtle"
         size="lg"
-        class="max-w-full gap-1"
+        class="max-w-full gap-1.5"
       >
+        <img v-if="art[c.id]" :src="art[c.id]" alt="" class="-my-0.5 -ml-1 h-6 w-[18px] shrink-0 rounded-sm object-cover" referrerpolicy="no-referrer">
         <span class="truncate">{{ c.name }}</span>
         <button
           v-if="picked.length > 1"
@@ -109,13 +141,66 @@ watch(query, (text) => {
         v-for="c in results"
         :key="c.id"
         type="button"
-        class="flex w-full items-center gap-2 px-3 py-2 text-left text-sm hover:bg-elevated disabled:opacity-50"
-        :disabled="picked.some(p => p.id === c.id)"
+        class="flex w-full items-center gap-2.5 px-3 py-1.5 text-left text-sm hover:bg-elevated disabled:opacity-50"
+        :disabled="isPicked(c)"
         @click="add(c)"
       >
-        <UIcon :name="picked.some(p => p.id === c.id) ? 'i-lucide-check' : 'i-lucide-plus'" class="size-4 shrink-0 text-primary" />
-        <span class="min-w-0 truncate">{{ c.name }}</span>
+        <img v-if="c.box_art" :src="c.box_art" alt="" loading="lazy" class="h-8 w-6 shrink-0 rounded-sm bg-accented/50 object-cover" referrerpolicy="no-referrer">
+        <span class="min-w-0 flex-1 truncate">{{ c.name }}</span>
+        <UIcon :name="isPicked(c) ? 'i-lucide-check' : 'i-lucide-plus'" class="size-4 shrink-0 text-primary" />
       </button>
+    </div>
+
+    <div v-if="top && !query.trim()" class="space-y-2 pt-1">
+      <p class="text-xs font-semibold uppercase tracking-wide text-muted">
+        Top on Twitch right now
+      </p>
+      <p v-if="topError" class="text-xs text-error">
+        {{ topError }}
+        <UButton label="Try again" size="xs" color="neutral" variant="link" class="px-1" @click="loadTop" />
+      </p>
+      <div v-else class="grid grid-cols-3 gap-x-2 gap-y-3 sm:grid-cols-4">
+        <template v-if="topCats.length">
+          <button
+            v-for="c in topShown"
+            :key="c.id"
+            type="button"
+            class="group min-w-0 text-left"
+            :aria-pressed="isPicked(c)"
+            :title="isPicked(c) ? (picked.length > 1 ? `Remove ${c.name}` : `${c.name} (at least one stays picked)`) : `Add ${c.name}`"
+            @click="isPicked(c) ? drop(c) : add(c)"
+          >
+            <span
+              class="relative block overflow-hidden rounded-lg ring-2 transition"
+              :class="isPicked(c) ? 'ring-primary' : 'ring-transparent group-hover:ring-accented'"
+            >
+              <img
+                :src="c.box_art"
+                alt=""
+                loading="lazy"
+                class="aspect-[3/4] w-full bg-accented/50 object-cover transition group-hover:scale-[1.03]"
+                referrerpolicy="no-referrer"
+              >
+              <span v-if="isPicked(c)" class="absolute right-1 top-1 flex size-6 items-center justify-center rounded-full bg-primary text-inverted shadow">
+                <UIcon name="i-lucide-check" class="size-4" />
+              </span>
+            </span>
+            <span class="mt-1 line-clamp-2 block text-xs font-medium leading-tight" :class="isPicked(c) ? 'text-primary' : ''">{{ c.name }}</span>
+          </button>
+        </template>
+        <template v-else>
+          <USkeleton v-for="i in 8" :key="i" class="aspect-[3/4] w-full rounded-lg" />
+        </template>
+      </div>
+      <UButton
+        v-if="topCats.length > TOP_FIRST"
+        :label="topAll ? 'Show fewer' : `Show all ${topCats.length}`"
+        :icon="topAll ? 'i-lucide-chevron-up' : 'i-lucide-chevron-down'"
+        size="xs"
+        color="neutral"
+        variant="ghost"
+        @click="topAll = !topAll"
+      />
     </div>
   </div>
 </template>
