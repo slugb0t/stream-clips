@@ -507,10 +507,17 @@ const STATUS_COLOR: Record<string, string> = { approved: 'bg-success', auto_pick
     </button>
     <p
       v-if="hint && items.length > 1 && active === 0"
-      class="pointer-events-none absolute bottom-[calc(8rem+env(safe-area-inset-bottom))] left-1/2 flex -translate-x-1/2 animate-bounce items-center gap-1.5 rounded-full bg-black/60 px-3 py-1.5 text-xs backdrop-blur-md lg:bottom-10"
+      class="pointer-events-none absolute bottom-[calc(8rem+env(safe-area-inset-bottom))] left-1/2 flex -translate-x-1/2 animate-bounce items-center gap-1.5 rounded-full bg-black/60 px-3 py-1.5 text-xs backdrop-blur-md lg:hidden"
     >
       <UIcon name="i-lucide-arrow-up" class="size-4" /> Swipe up for the next clip
     </p>
+    <!-- on a computer the space left of the clip holds the keys instead -->
+    <dl class="pointer-events-none absolute bottom-8 left-6 hidden grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-xs text-white/45 lg:grid">
+      <dt class="font-semibold text-white/70">Scroll, J, K</dt><dd>next or previous clip</dd>
+      <dt class="font-semibold text-white/70">A, R</dt><dd>approve, reject</dd>
+      <dt class="font-semibold text-white/70">C, D</dt><dd>caption, details</dd>
+      <dt class="font-semibold text-white/70">Space, M</dt><dd>pause, sound</dd>
+    </dl>
 
     <FeedSheet
       v-model:open="sheetOpen"
