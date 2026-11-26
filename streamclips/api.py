@@ -101,6 +101,7 @@ def posts_list(app, q: dict) -> dict:
     logins = [r[0] for r in conn.execute("SELECT DISTINCT login FROM candidates WHERE status='ready' ORDER BY login")]
     return {"items": items, "count": len(items), "offset": offset, "more": len(rows) == limit,
             "counts": post_counts(conn, lq), "logins": logins, "shortlist": postdesk.shortlist_info(conn),
+            "avatars": profiles.avatars(conn, [it["login"] for it in items]),
             "tabs": [{"key": k, "label": t} for k, t in postdesk.STATUS_TABS],
             "sorts": [{"key": k, "label": t} for k, t in postdesk.SORTS],
             "filters": {"status": _q(q, "status", "review"), "channel": _q(q, "channel"), "sort": _q(q, "sort", "score")}}
