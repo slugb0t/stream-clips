@@ -9,6 +9,8 @@ caption edits made on the review site) is passed along with every request, newes
 Nothing is published here: approved and auto-picked posts wait in the queue on the review
 site. When fewer than posts.min_per_day posts were approved for the day by posts.autopick_at,
 the best-scored drafts are auto-picked (different streamers first) so the plan never runs dry.
+While posting while away is on (autopost.py) the pick runs at its own time, tops the day up to
+its own number and skips clips that should not go out unseen.
 """
 
 from __future__ import annotations
@@ -23,7 +25,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
-from . import analytics, caption_text, db, layout, topclips, watch
+from . import analytics, autopost, caption_text, db, layout, topclips, watch
 from .config import Config
 from .llm import LLMRequestFailed, LLMUnavailable, LocalLLM
 
@@ -115,6 +117,28 @@ def score(llm_score: float | None, peak_ratio: float | None, verdict: str | None
     if s > 0:
         s *= trait_mult
     return round(s + taste_bonus, 2)
+
+
+UNSEEN_SKIP_FLAGS = ("raid", "giftbomb")  # chat spiked for the event, not for what happened on stream
+
+
+def postable_unseen(cand_dir: str, flags_json: str | None) -> bool:
+    """Whether a clip may go out without the owner seeing it: its video is there, chat did not
+    spike for a raid or a gift bomb, and no slur is heard (caption_text.has_slur)."""
+    d = Path(cand_dir)
+    if not (d / "portrait.mp4").exists():
+        return False
+    try:
+        flags = json.loads(flags_json or "[]")
+    except json.JSONDecodeError:
+        flags = []
+    if any(f in UNSEEN_SKIP_FLAGS for f in flags):
+        return False
+    try:
+        ev = json.loads((d / "evidence.json").read_text())
+    except (OSError, json.JSONDecodeError):
+        return False
+    return not caption_text.has_slur(ev.get("transcript", ""))
 
 
 def pick_auto(rows: list[dict], n: int, taken_logins: set[str] | None = None) -> list[dict]:
@@ -520,24 +544,39 @@ class PostService:
 
     # -- daily auto-pick -------------------------------------------------------------
     def autopick_if_due(self, now: float | None = None) -> list[str]:
+        """Tops today's plan up with the best drafts, once a day at posts.autopick_at to
+        posts.min_per_day; while posting while away is on, at its pick_at to its per_day, only
+        with clips that may go out unseen. Runs again the same day when the target grows (the
+        owner became away after the regular pick)."""
         pc = self.pcfg
-        if not pc["autopick"]:
+        now = now or time.time()
+        st = autopost.state(self.conn, now)
+        if not (pc["autopick"] or st["on"]):
             return []
-        local = datetime.fromtimestamp(now or time.time(), self.tz)
+        at, target = (st["pick_at"], int(st["per_day"])) if st["on"] else (pc["autopick_at"], int(pc["min_per_day"]))
+        local = datetime.fromtimestamp(now, self.tz)
         today = local.strftime("%Y-%m-%d")
-        if local.strftime("%H:%M") < pc["autopick_at"] or db.meta_get(self.conn, "posts_autopick_day") == today:
+        done = db.meta_get(self.conn, "posts_autopick_day")
+        if isinstance(done, str):  # before posting while away: only the day
+            done = {"day": done, "target": int(pc["min_per_day"])}
+        if local.strftime("%H:%M") < at or (isinstance(done, dict) and done.get("day") == today
+                                            and int(done.get("target") or 0) >= target):
             return []
         planned = [r for r in plan_rows(self.conn) if r["plan_day"] == today]
-        need = int(pc["min_per_day"]) - len(planned)
+        need = target - len(planned)
         picked: list[str] = []
         if need > 0:
-            since = (now or time.time()) - float(pc["autopick_hours"]) * 3600
+            since = now - float(pc["autopick_hours"]) * 3600
             rows = [dict(r) for r in self.conn.execute(
-                "SELECT candidate_id, login, score FROM posts WHERE status='draft' AND created_at>? AND error IS NULL",
-                (since,))]
+                "SELECT p.candidate_id, p.login, p.score, c.dir, c.flags FROM posts p JOIN candidates c "
+                "ON c.id=p.candidate_id WHERE p.status='draft' AND p.created_at>? AND p.error IS NULL "
+                "AND c.purged_at IS NULL", (since,))]
+            if st["on"]:
+                rows = [r for r in rows if postable_unseen(r["dir"], r["flags"])]
             for r in pick_auto(rows, need, {p["login"] for p in planned}):
                 set_status(self.conn, self.cfg, r["candidate_id"], "auto_picked", "auto")
                 picked.append(r["candidate_id"])
-            db.event(self.conn, "posts_autopick", detail={"day": today, "picked": picked, "had": len(planned)})
-        db.meta_set(self.conn, "posts_autopick_day", today)
+            db.event(self.conn, "posts_autopick", detail={"day": today, "picked": picked, "had": len(planned),
+                                                          "target": target, "away": st["on"]})
+        db.meta_set(self.conn, "posts_autopick_day", {"day": today, "target": target})
         return picked

@@ -56,6 +56,7 @@ const diskPct = computed(() => (data.value ? (100 * data.value.disk.raw_gb) / Ma
 
         <section>
           <SectionTitle title="Today's plan" icon="i-lucide-calendar-clock">
+            <UBadge v-if="data.autopost.on" label="posting while away" icon="i-lucide-plane" color="success" variant="subtle" size="sm" />
             <UButton to="/queue" label="Queue" trailing-icon="i-lucide-arrow-right" color="neutral" variant="ghost" size="xs" />
           </SectionTitle>
           <div v-if="data.plan.items.length" class="divide-y divide-default overflow-hidden rounded-xl border border-default">

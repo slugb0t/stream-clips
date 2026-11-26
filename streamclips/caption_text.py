@@ -26,6 +26,11 @@ PROFANITY = (
     r"fag(s|got|gots)?", r"whores?", r"sluts?", r"bastards?", r"twats?", r"wank\w*", r"retard(s|ed)?",
 )
 
+# Slurs: a clip where one is heard never goes out unseen (posting while away, posts.postable_unseen);
+# its captions mask the word, the audio does not.
+SLURS = (r"nigg(a|as|az|er|ers)", r"fag(s|got|gots)?", r"retard(s|ed)?")
+_SLUR = re.compile(r"\b(?:" + "|".join(SLURS) + r")\b", re.I)
+
 _WORD = re.compile(r"^(\W*)(.*?)(\W*)$", re.S)
 _CLITIC = re.compile(r"^(.+?)('(?:s|re|ll|d|ve|m|t))$", re.I)
 
@@ -70,6 +75,10 @@ def clean_words(words: list[dict], rcfg: dict) -> list[dict]:
     """Copies of the words with lingo fixed and profanity masked (render config of the channel)."""
     fixes, pat = _rules(rcfg)
     return [dict(w, word=clean_word(w["word"], fixes, pat)) for w in words]
+
+
+def has_slur(text: str) -> bool:
+    return bool(_SLUR.search(text or ""))
 
 
 def clean_text(text: str, rcfg: dict) -> str:

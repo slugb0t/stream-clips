@@ -31,7 +31,7 @@ import shutil
 import time
 from pathlib import Path
 
-from . import db, editor, publish
+from . import autopost, db, editor, publish
 
 log = logging.getLogger("clips.cleanup")
 
@@ -174,9 +174,11 @@ def run(conn, cfg, dry_run: bool = False, now: float | None = None) -> dict:
         IN_FLIGHT)}
     stats: dict = {"bytes": 0, "clips": 0, "source_only": 0, "protected": len(protected), "by_reason": {}}
     on_list = _shortlist_ids(conn)
+    modes = autopost.modes(conn, cfg, now)
     for c in _rows(conn):
         c["held"] = on_list is not None and c["id"] not in on_list
-        c["publish_pending"] = bool(c.get("p_status") in publish.PLANNED and publish.pending(cfg, _post_view(c), now))
+        c["publish_pending"] = bool(c.get("p_status") in publish.PLANNED
+                                    and publish.pending(cfg, _post_view(c), now, modes))
         d = Path(c["dir"])
         if not _inside(root, d):
             continue
@@ -271,7 +273,7 @@ def purge_now(conn, cfg, cid: str, reason: str) -> int:
     now = time.time()
     if c["id"] in _protected(conn, cfg["cleanup"], now) | editor.pending_ids(conn) or not _inside(root, Path(c["dir"])):
         return 0
-    if c.get("p_status") in publish.PLANNED and publish.pending(cfg, _post_view(c), now):
+    if c.get("p_status") in publish.PLANNED and publish.pending(cfg, _post_view(c), now, autopost.modes(conn, cfg, now)):
         return 0  # Instagram or Facebook still posts it; run() cleans up after that
     busy = conn.execute(f"SELECT 1 FROM candidates WHERE parent_id=? AND status IN ({','.join('?' * len(IN_FLIGHT))})",
                         (cid, *IN_FLIGHT)).fetchone()

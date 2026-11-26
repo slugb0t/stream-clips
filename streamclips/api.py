@@ -16,7 +16,7 @@ import urllib.parse
 from datetime import datetime
 from pathlib import Path
 
-from . import (analytics, control, db, editor, eligibility, instagram, layout, postdesk, posts, publish, scout, streamerdesk, taste,
+from . import (analytics, autopost, control, db, editor, eligibility, instagram, layout, postdesk, posts, publish, scout, streamerdesk, taste,
                topclips, watch)
 
 log = logging.getLogger("clips.api")
@@ -330,10 +330,12 @@ def today(app) -> dict:
     since = time.time() - 86400
     made = conn.execute("SELECT COUNT(*) FROM candidates WHERE status='ready' AND preset='short' AND created_at>?",
                         (since,)).fetchone()[0]
+    ap = autopost_view(app, conn)
     return {
         "day": day, "now": time.time(),
-        "plan": {"count": len(planned), "min": int(pc["min_per_day"]), "max": int(pc["max_per_day"]),
-                 "slots": list(pc["slots"]), "autopick_at": pc["autopick_at"], "items": planned},
+        "plan": {"count": len(planned), "min": ap["plan_min"], "max": int(pc["max_per_day"]),
+                 "slots": list(pc["slots"]), "autopick_at": ap["plan_at"], "items": planned},
+        "autopost": ap,
         "counts": counts, "clips_24h": made, "shortlist": postdesk.shortlist_info(conn),
         "stats_due": len(analytics.due(conn, app.cfg)),
         "recording": recording, "waiting": live, "slots": int(app.cfg["capture"]["max_recordings"]),
@@ -354,7 +356,9 @@ def queue(app) -> dict:
         "WHERE p.status IN ('approved','auto_picked','posted') AND c.purged_at IS NULL ORDER BY p.plan_day, p.slot").fetchall()
     days: dict[str, list] = {}
     best = analytics.best_on(conn, app.cfg)
-    auto_on = [k for k in publish.PLATFORMS if app.cfg[k].get("auto_publish", "off") != "off" and publish.ready(app.cfg, k)]
+    ap = autopost_view(app, conn)
+    modes = ap["modes"]
+    auto_on = [k for k in publish.PLATFORMS if modes[k] != "off" and publish.ready(app.cfg, k)]
     for r in rows:
         posted = _jl(r["posted"], {})
         if "done" in posted:
@@ -366,7 +370,7 @@ def queue(app) -> dict:
             if e:
                 s = e.get("state", "done")
                 states.append(f"{lbl} {'posted' if s == 'done' else s}")
-            elif k in auto_on and k in publish.pending(app.cfg, r):
+            elif k in auto_on and k in publish.pending(app.cfg, r, modes=modes):
                 states.append(f"{lbl} automatic")
         day = r["plan_day"] or "unplanned"
         days.setdefault(day, []).append({
@@ -379,9 +383,32 @@ def queue(app) -> dict:
     n_done = conn.execute("SELECT COUNT(*) FROM posts WHERE status='posted' AND status_at>?",
                           (time.time() - 7 * 86400,)).fetchone()[0]
     return {"days": [{"day": d, "label": "Today" if d == today_s else d, "items": days[d]} for d in sorted(days)],
-            "done_7d": n_done, "min_per_day": int(pc["min_per_day"]), "max_per_day": int(pc["max_per_day"]),
-            "slots": list(pc["slots"]), "autopick_at": pc["autopick_at"],
-            "auto_on": [publish.LABELS[k] for k in auto_on]}
+            "done_7d": n_done, "min_per_day": ap["plan_min"], "max_per_day": int(pc["max_per_day"]),
+            "slots": list(pc["slots"]), "autopick_at": ap["plan_at"],
+            "auto_on": [publish.LABELS[k] for k in auto_on], "autopost": ap}
+
+
+def autopost_view(app, conn) -> dict:
+    """Posting while away (autopost.py) for the Queue page card and the home screen."""
+    pc = app.cfg["posts"]
+    st = autopost.state(conn)
+    on = st["on"]
+    return {
+        "mode": st["mode"], "per_day": st["per_day"], "pick_at": st["pick_at"], "away_after_h": st["away_after_h"],
+        "platforms": st["platforms"], "away": st["away"], "on": on, "last_decision": st["last_decision"],
+        "away_at": st["away_at"],
+        "connected": [{"key": k, "label": publish.LABELS[k], "ready": publish.ready(app.cfg, k)} for k in publish.PLATFORMS],
+        "modes": {k: autopost.auto_mode(st, app.cfg, k) for k in publish.PLATFORMS},
+        "plan_min": int(st["per_day"]) if on else int(pc["min_per_day"]),
+        "plan_at": st["pick_at"] if on else (pc["autopick_at"] if pc["autopick"] else ""),
+        "max_slots": len(pc["slots"]),
+    }
+
+
+def autopost_save(app, body: dict) -> tuple[int, dict]:
+    conn = app.conn()
+    ok, msg = autopost.save(conn, body, len(app.cfg["posts"]["slots"]), str(body.get("source") or SOURCE)[:40])
+    return (200 if ok else 400), {"ok": ok, "message": msg, "autopost": autopost_view(app, conn)}
 
 
 def queue_done(app, body: dict) -> tuple[int, dict]:
@@ -773,6 +800,8 @@ def route(app, method: str, path: str, q: dict, body: dict | None = None) -> tup
             return stats_read(app, rest[0], body)
         if head == "queue" and rest == ["done"]:
             return queue_done(app, body)
+        if head == "autopost" and not rest:
+            return autopost_save(app, body)
         if head == "streamers" and not rest:
             return streamer_action(app, body)
         if head == "scout" and not rest:

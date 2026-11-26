@@ -9,7 +9,8 @@ What goes out when (step(), called by the posts service, one post per tick and p
   - the owner's "Publish to ... now" first, at once
   - with <platform>.auto_publish "approved" (or "all": also the 18:00 auto-picks), every planned
     post whose slot has passed, the earliest first, at least min_gap_min apart, up to
-    max_overdue_h late, max_attempts tries. A post that was Done (posted on TikTok by hand) or
+    max_overdue_h late, max_attempts tries. Posting while away (autopost.py) makes it "all" for
+    its platforms while it is on. A post that was Done (posted on TikTok by hand) or
     already went out on the other platform still goes out: posts.planned_as remembers whether it
     was approved or auto-picked.
 pending() says whether a platform would still post a clip, so clean-up keeps its video until then.
@@ -23,7 +24,7 @@ import time
 from datetime import datetime
 from zoneinfo import ZoneInfo
 
-from . import db
+from . import autopost, db
 
 log = logging.getLogger("clips.publish")
 PLATFORMS = ("instagram", "facebook")
@@ -137,9 +138,10 @@ def due(rows: list[dict], now: datetime, pcfg: dict, last_auto: float, key: str)
     return min(cands, key=lambda x: x[0])[1], "auto"
 
 
-def pending(cfg, row, now: float | None = None) -> list[str]:
+def pending(cfg, row, now: float | None = None, modes: dict[str, str] | None = None) -> list[str]:
     """Platforms that would still post this clip: asked for or publishing, or automatic posting
-    with its slot ahead or not too long past and tries left. Clean-up keeps the video until then."""
+    with its slot ahead or not too long past and tries left. Clean-up keeps the video until then.
+    `modes` is autopost.modes() (auto_publish as it applies now); without it, the config's."""
     now = now or time.time()
     out = []
     tz = ZoneInfo(cfg["run"]["timezone"])
@@ -147,11 +149,12 @@ def pending(cfg, row, now: float | None = None) -> list[str]:
         if not ready(cfg, key):
             continue
         pcfg = cfg[key]
+        mode = (modes or {}).get(key) or pcfg.get("auto_publish", "off")
         e = entry(row["posted"], key) or {}
         if e.get("state") in ("queued", "publishing"):
             out.append(key)
             continue
-        if e.get("state") == "done" or planned_as(row) not in AUTO_MODES.get(pcfg.get("auto_publish", "off"), ()):
+        if e.get("state") == "done" or planned_as(row) not in AUTO_MODES.get(mode, ()):
             continue
         if int(e.get("attempts") or 0) >= int(pcfg["max_attempts"]):
             continue
@@ -166,9 +169,9 @@ def step(conn, cfg, key: str, state: dict, publish_fn) -> bool:
     backoff; publish_fn(conn, cfg, cid, by) uploads and raises the platform's error on failure."""
     from . import facebook, instagram
 
-    pcfg = cfg[key]
     if not ready(cfg, key):
         return False
+    pcfg = dict(cfg[key], auto_publish=autopost.auto_mode(autopost.state(conn), cfg, key))
     # a clip whose edit is still rendering waits for it (editor.py)
     rows = [dict(r) for r in conn.execute(
         f"SELECT candidate_id, status, planned_as, plan_day, slot, posted FROM posts WHERE status IN "

@@ -211,6 +211,7 @@ export interface Today {
   day: string
   now: number
   plan: { count: number, min: number, max: number, slots: string[], autopick_at: string, items: PlanItem[] }
+  autopost: Autopost
   counts: Record<string, number>
   clips_24h: number
   shortlist: Shortlist | null
@@ -247,6 +248,25 @@ export interface Queue {
   slots: string[]
   autopick_at: string
   auto_on: string[]
+  autopost: Autopost
+}
+
+/** Posting while away (Queue page card): settings plus whether it is on right now. */
+export interface Autopost {
+  mode: 'off' | 'away' | 'always'
+  per_day: number
+  pick_at: string
+  away_after_h: number
+  platforms: string[]
+  away: boolean
+  on: boolean
+  last_decision: number | null
+  away_at: number | null
+  connected: { key: string, label: string, ready: boolean }[]
+  modes: Record<string, string>
+  plan_min: number
+  plan_at: string
+  max_slots: number
 }
 
 export interface Streamer {
