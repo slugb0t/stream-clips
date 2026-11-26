@@ -910,6 +910,23 @@ def eval_review(app, eid: str, body: dict) -> tuple[int, dict]:
 
 
 # -- reports --------------------------------------------------------------------------------
+def _report_summary(p: Path) -> dict | None:
+    """The headline of a pilot report's JSON file for the list: title, period, health and how many
+    chat spikes became clips. None when it is not a report or cannot be read."""
+    try:
+        d = json.loads(p.read_text())
+    except (OSError, ValueError):
+        return None
+    if not isinstance(d, dict) or "period" not in d:
+        return None
+    period, health = d.get("period") or {}, d.get("health_at_generation") or {}
+    g = (d.get("candidates") or {}).get("global") or {}
+    return {"title": d.get("title", ""), "start": period.get("start"), "end": period.get("end"),
+            "generated_at": d.get("generated_at"), "ok": health.get("ok"), "problems": len(health.get("problems") or []),
+            "triggered": g.get("triggered"), "ready": g.get("ready"), "accepted": g.get("accepted"),
+            "rejected": g.get("rejected")}
+
+
 def reports(app) -> dict:
     root = app.reports_root
     items = []
@@ -917,9 +934,12 @@ def reports(app) -> dict:
         for p in sorted(root.rglob("*"), reverse=True):
             if p.is_file() and p.suffix in (".md", ".json", ".html"):
                 rel = p.relative_to(root).as_posix()
-                items.append({"path": rel, "folder": rel.rsplit("/", 1)[0] if "/" in rel else "", "name": p.name,
-                              "kind": p.suffix[1:], "size": p.stat().st_size, "mtime": p.stat().st_mtime,
-                              "url": "/reports/" + urllib.parse.quote(rel)})
+                item = {"path": rel, "folder": rel.rsplit("/", 1)[0] if "/" in rel else "", "name": p.name,
+                        "kind": p.suffix[1:], "size": p.stat().st_size, "mtime": p.stat().st_mtime,
+                        "url": "/reports/" + urllib.parse.quote(rel)}
+                if p.suffix == ".json" and p.stat().st_size < 2_000_000:
+                    item["summary"] = _report_summary(p)
+                items.append(item)
     return {"items": items}
 
 

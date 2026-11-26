@@ -522,7 +522,20 @@ export interface EvalDetail {
   opened_at: number
 }
 
-export interface ReportFile { path: string, folder: string, name: string, kind: string, size: number, mtime: number, url: string }
+/** The headline of a pilot report, read from its JSON file. */
+export interface ReportSummary {
+  title: string
+  start: number | null
+  end: number | null
+  generated_at: number | null
+  ok: boolean | null
+  problems: number
+  triggered: number | null
+  ready: number | null
+  accepted: number | null
+  rejected: number | null
+}
+export interface ReportFile { path: string, folder: string, name: string, kind: string, size: number, mtime: number, url: string, summary?: ReportSummary | null }
 
 /** The Twitch account check before adding a streamer. */
 export interface TwitchUser {
