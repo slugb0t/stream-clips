@@ -1,10 +1,11 @@
 <script setup lang="ts">
+import { useMediaQuery } from '@vueuse/core'
 import type { Category, CategoryInUse, RemovalPreview, Streamer, Streamers } from '~/utils/types'
 import { errorText, hoursMinutes } from '~/utils/text'
 
-// The watch list (add, remove, each streamer's categories) and who gets recorded: favorite / auto
-// / never, record instead of someone, stop for this stream, and what your judgments do to each
-// streamer's clip budget and recording time.
+// The watch list (add, remove, each streamer's categories, who is in each category) and who gets
+// recorded: Auto / Priority / Off, record instead of someone, stop for this stream, and what your
+// judgments do to each streamer's clip budget and recording time.
 const api = useApi()
 const toast = useToast()
 const confirm = useConfirm()
@@ -21,6 +22,11 @@ watch(() => data.value?.removing.length ?? 0, (n) => {
 onBeforeUnmount(() => clearInterval(timer))
 
 const inUse = computed<Category[]>(() => (data.value?.categories ?? []).map(c => ({ id: c.id, name: c.name })))
+const wide = useMediaQuery('(min-width: 1024px)')
+const byLogin = computed(() => new Map((data.value?.streamers ?? []).map(s => [s.login, s])))
+function modeHint(mode: string) {
+  return data.value?.modes.find(m => m.key === mode)?.hint ?? ''
+}
 
 async function remove(s: Streamer) {
   busy.value = `${s.login}:remove:`
@@ -70,6 +76,36 @@ function menu(s: Streamer) {
     { label: 'Edit categories', icon: 'i-lucide-tags', onSelect: () => editCategories(s) },
     { label: 'Remove from watch list', icon: 'i-lucide-trash-2', color: 'error' as const, onSelect: () => remove(s) }
   ]]
+}
+
+// Who is recorded in a category: add a watched streamer, or take one out (their last category stays)
+function addable(c: CategoryInUse) {
+  return (data.value?.streamers ?? []).filter(s => !c.streamers.includes(s.login))
+}
+function addItems(c: CategoryInUse) {
+  return [addable(c).map(s => ({ label: s.name, icon: 'i-lucide-user-plus', onSelect: () => member(c, s.login, 'add') }))]
+}
+function onlyCategory(login: string) {
+  return (byLogin.value.get(login)?.categories.length ?? 0) <= 1
+}
+async function member(c: CategoryInUse, login: string, action: 'add' | 'remove') {
+  const s = byLogin.value.get(login)
+  if (action === 'remove' && s?.tone === 'on') {
+    const ok = await confirm({
+      title: `Stop recording ${s.name} in ${c.name}?`,
+      description: `They are recording right now. If that stream is in ${c.name}, the recording stops within a minute.`,
+      confirmLabel: 'Take them out',
+      color: 'error'
+    })
+    if (!ok) return
+  }
+  busy.value = `member:${c.id}:${login}`
+  const res = await api.post<{ ok: boolean, message: string }>(`/api/categories/${encodeURIComponent(c.id)}`, { action, login })
+  busy.value = null
+  if (res?.ok) {
+    api.done(res.message)
+    refresh()
+  }
 }
 
 // A category's short name (in captions) and hashtag
@@ -125,8 +161,8 @@ function tone(s: Streamer) {
       <LoadError v-if="error" :message="error.message" @retry="refresh()" />
       <template v-else-if="data">
         <p class="text-sm text-muted">
-          {{ data.streamers.length }} streamers watched. Each is recorded when live in one of their categories.
-          <b>Favorite</b> streamers get a slot first; <b>Never</b> is never recorded.
+          {{ data.streamers.length }} streamers watched, {{ data.slots }} recording slots. A streamer is recorded when live in one of
+          their categories and a slot is free; <b>Auto</b>, <b>Priority</b> or <b>Off</b> on each card decides who gets one first.
           "Record instead" and "Stop for this stream" last until that stream ends. Changes apply within about {{ data.poll_s }} seconds.
         </p>
 
@@ -147,7 +183,7 @@ function tone(s: Streamer) {
                 <div class="flex flex-wrap items-center gap-2">
                   <span class="font-display font-bold">{{ s.name }}</span>
                   <UBadge :label="s.state_label" :color="tone(s)" variant="subtle" size="sm" />
-                  <UBadge v-if="s.mode === 'favorite'" label="favorite" icon="i-lucide-star" color="warning" variant="subtle" size="sm" />
+                  <UBadge v-if="s.mode === 'favorite'" label="priority" icon="i-lucide-star" color="warning" variant="subtle" size="sm" />
                   <UBadge v-if="s.picked" label="you picked this stream" color="primary" variant="subtle" size="sm" />
                 </div>
                 <p v-if="s.live" class="mt-0.5 truncate text-xs text-muted">
@@ -173,18 +209,24 @@ function tone(s: Streamer) {
               <UButton label="Edit" size="xs" color="neutral" variant="link" class="px-1" @click="editCategories(s)" />
             </div>
 
-            <UFieldGroup size="sm" class="w-full">
-              <UButton
-                v-for="m in data.modes"
-                :key="m.key"
-                :label="m.label"
-                :color="s.mode === m.key ? 'primary' : 'neutral'"
-                :variant="s.mode === m.key ? 'solid' : 'outline'"
-                class="flex-1 justify-center"
-                :loading="busy === `${s.login}:mode:${m.key}`"
-                @click="s.mode !== m.key && act(s, 'mode', { mode: m.key })"
-              />
-            </UFieldGroup>
+            <div class="space-y-1.5">
+              <UFieldGroup size="sm" class="w-full">
+                <UButton
+                  v-for="m in data.modes"
+                  :key="m.key"
+                  :label="m.label"
+                  :title="m.hint"
+                  :color="s.mode === m.key ? 'primary' : 'neutral'"
+                  :variant="s.mode === m.key ? 'solid' : 'outline'"
+                  class="flex-1 justify-center"
+                  :loading="busy === `${s.login}:mode:${m.key}`"
+                  @click="s.mode !== m.key && act(s, 'mode', { mode: m.key })"
+                />
+              </UFieldGroup>
+              <p class="text-xs text-muted">
+                {{ modeHint(s.mode) }}
+              </p>
+            </div>
 
             <dl class="grid grid-cols-2 gap-2 text-xs">
               <div class="rounded-lg bg-muted/60 p-2">
@@ -240,7 +282,34 @@ function tone(s: Streamer) {
               <div class="flex flex-wrap items-center gap-2">
                 <span class="font-semibold">{{ c.name }}</span>
                 <UBadge v-if="c.default" label="default" color="primary" variant="subtle" size="sm" />
-                <span class="text-xs text-muted">{{ c.streamers.length ? c.streamers.join(', ') : 'nobody yet' }}</span>
+                <span class="text-xs text-muted">{{ c.streamers.length }} recorded in it</span>
+              </div>
+              <div class="flex flex-wrap items-center gap-1.5">
+                <UBadge v-for="l in c.streamers" :key="l" color="neutral" variant="outline" size="md" class="max-w-full gap-1">
+                  <span class="truncate">{{ byLogin.get(l)?.name ?? l }}</span>
+                  <UIcon v-if="busy === `member:${c.id}:${l}`" name="i-lucide-loader" class="size-3.5 animate-spin" />
+                  <button
+                    v-else-if="!onlyCategory(l)"
+                    type="button"
+                    class="-mr-1 rounded p-0.5 hover:bg-accented"
+                    :aria-label="`Stop recording ${byLogin.get(l)?.name ?? l} in ${c.name}`"
+                    :title="`Stop recording them in ${c.name}`"
+                    @click="member(c, l, 'remove')"
+                  >
+                    <UIcon name="i-lucide-x" class="size-3.5" />
+                  </button>
+                </UBadge>
+                <span v-if="!c.streamers.length" class="text-xs text-muted">nobody yet</span>
+                <UDropdownMenu v-if="addable(c).length" :items="addItems(c)" :content="{ align: 'start' }" :ui="{ content: 'max-h-72' }">
+                  <UButton
+                    label="Add streamer"
+                    icon="i-lucide-plus"
+                    size="xs"
+                    color="neutral"
+                    variant="ghost"
+                    :loading="!!busy?.startsWith(`member:${c.id}:`) && !c.streamers.some(l => busy === `member:${c.id}:${l}`)"
+                  />
+                </UDropdownMenu>
               </div>
               <div v-if="drafts[c.id]" class="grid grid-cols-1 gap-2 sm:grid-cols-[1fr_1fr_auto]">
                 <UFormField label="Name in captions" size="sm">
@@ -261,6 +330,7 @@ function tone(s: Streamer) {
             </div>
           </div>
           <p class="mt-2 text-xs text-muted">
+            A streamer is recorded when live in any of their categories, and keeps at least one (no x on their last).
             Captions say "playing" plus the name in captions, and every post of the category starts with its hashtag.
           </p>
         </section>
@@ -311,10 +381,16 @@ function tone(s: Streamer) {
       @added="refresh()"
     />
 
-    <UDrawer v-model:open="editOpen" :title="editing ? `${editing.name}: categories` : ''" description="They are recorded when live in one of these.">
+    <UDrawer
+      v-model:open="editOpen"
+      :direction="wide ? 'right' : 'bottom'"
+      :title="editing ? `${editing.name}: categories` : ''"
+      description="They are recorded when live in one of these."
+      :ui="{ content: wide ? 'w-[30rem] max-w-full' : 'max-h-[92dvh]' }"
+    >
       <template #body>
         <div class="pb-[env(safe-area-inset-bottom)]">
-          <CategoryPicker v-model="editPicked" :suggestions="[data?.default_category, ...inUse]" />
+          <CategoryPicker v-model="editPicked" :suggestions="[data?.default_category, ...inUse]" top />
         </div>
       </template>
       <template #footer>
