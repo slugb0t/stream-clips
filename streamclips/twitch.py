@@ -193,6 +193,10 @@ class Helix:
     def games_by_id(self, ids: list[str]) -> list[dict]:
         return self._get("games", [("id", i) for i in ids[:100]]).get("data", []) if ids else []
 
+    def top_games(self, first: int = 50) -> list[dict]:
+        """The categories with the most viewers right now (Twitch's Browse page order)."""
+        return self._get("games/top", [("first", str(min(100, first)))]).get("data", [])
+
     def search_categories(self, query: str, first: int = 10) -> list[dict]:
         return self._get("search/categories", [("query", query), ("first", str(first))]).get("data", [])
 
