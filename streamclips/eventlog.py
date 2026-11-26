@@ -341,6 +341,7 @@ def describe(kind: str, login: str, detail, cfg=None, name=None) -> dict:
     else:
         text = _short_err(d if isinstance(d, str) else json.dumps(d) if d else "", 200)
 
+    text = text[:1].upper() + text[1:]  # error texts from other tools often start lowercase
     return {"group": g, "icon": icon, "tone": tone, "title": title, "text": text, "link": link, "routine": routine, "who": who}
 
 
