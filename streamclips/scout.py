@@ -358,8 +358,11 @@ def run(conn, cfg, helix, now: float | None = None, if_due: bool = False, clips:
     """One timer run: a sample when due, the daily clips when due, then pruning."""
     now = now or time.time()
     out: dict = {}
+    from . import profiles
+
+    out["profiles"] = profiles.refresh(conn, helix, now)  # the watched streamers' avatars and followers
     if not cfg["scout"].get("enabled", True):
-        return {"skipped": "scout.enabled is off"}
+        return {**out, "skipped": "scout.enabled is off"}
     if not if_due or sample_due(conn, cfg, now):
         out["sample"] = sample(conn, cfg, helix, now)
     if clips or (clips is None and clips_due(conn, cfg, now)):
