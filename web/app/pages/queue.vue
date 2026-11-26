@@ -10,6 +10,14 @@ const { data, error, refresh, status } = await useFetch<Queue>('/api/queue')
 const ticked = ref<string[]>([])
 const busy = ref<string | null>(null)
 
+const awayLine = computed(() => {
+  const a = data.value?.autopost
+  if (!a || a.mode === 'off') return 'off, change it in Settings'
+  const n = a.times.length
+  const what = `${n} clip${n === 1 ? '' : 's'} a day at ${a.times.join(', ')}`
+  return a.mode === 'always' ? `always, ${what}` : a.on ? `you count as away, ${what}` : `after ${a.away_after_h} h without a decision, ${what}`
+})
+
 function toggle(id: string, on: boolean | 'indeterminate') {
   ticked.value = on === true ? [...new Set([...ticked.value, id])] : ticked.value.filter(x => x !== id)
 }
@@ -53,7 +61,12 @@ async function doneTicked() {
     <PageBody>
       <LoadError v-if="error" :message="error.message" @retry="refresh()" />
       <template v-else-if="data">
-        <AutopostCard :value="data.autopost" @saved="refresh()" />
+        <NuxtLink to="/settings" class="flex items-center gap-3 rounded-xl border border-default bg-elevated/40 p-3 text-sm hover:bg-elevated">
+          <UIcon name="i-lucide-plane" class="size-4 shrink-0 text-muted" />
+          <span class="min-w-0 flex-1">Posting while away: <span class="text-muted">{{ awayLine }}</span></span>
+          <UBadge :label="data.autopost.mode === 'off' ? 'Off' : data.autopost.on ? 'On now' : 'Waiting'" :color="data.autopost.mode === 'off' ? 'neutral' : data.autopost.on ? 'success' : 'warning'" variant="subtle" size="sm" />
+          <UIcon name="i-lucide-chevron-right" class="size-4 shrink-0 text-muted" />
+        </NuxtLink>
         <p class="text-sm text-muted">
           <span v-if="data.autopick_at">If fewer than {{ data.min_per_day }} are approved by {{ data.autopick_at }}, the best drafts are auto-picked.</span>
           After posting, press <b>Done</b>: the clip leaves this list and its video files are deleted.

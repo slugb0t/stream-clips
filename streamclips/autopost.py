@@ -1,10 +1,12 @@
 """Posting while away: the day's picks go out on Instagram and Facebook by themselves.
 
-The owner sets it on the Queue page (stored in meta "autopost", so it is not part of the
+The owner sets it on the Settings page (stored in meta "autopost", so it is not part of the
 config hash and a change never restarts a service):
   mode          "off" | "away" (only while the owner is away) | "always"
   per_day       clips planned per day while it is on (the auto-pick tops the day up to this)
-  pick_at       local time of that day's auto-pick while it is on
+  times         when each of those clips goes out, local, one time per clip; settings saved
+                before there were times use the first per_day of posts.slots
+  pick_at       local time of that day's auto-pick while it is on, before the first time
   away_after_h  the owner counts as away after this long without a posting decision
   platforms     which of instagram and facebook post by themselves
 
@@ -12,6 +14,8 @@ While it is on (mode "always", or "away" and the owner is away):
   - the daily auto-pick runs at pick_at instead of posts.autopick_at and tops the day up to
     per_day instead of posts.min_per_day, skipping clips that should not go out unseen
     (posts.postable_unseen)
+  - new plans (the auto-pick, and approvals with mode "always") take the next free one of
+    its times instead of posts.slots, so each clip goes out at its own time
   - approved and auto-picked posts go out at their slot on the chosen platforms, as with
     <platform>.auto_publish = "all"
 While it is off, [posts] and <platform>.auto_publish apply as before.
@@ -31,7 +35,9 @@ from . import db
 KEY = "autopost"
 MODES = ("off", "away", "always")
 PLATFORMS = ("instagram", "facebook")  # = publish.PLATFORMS (publish imports this module)
-DEFAULTS = {"mode": "off", "per_day": 3, "pick_at": "10:00", "away_after_h": 24, "platforms": list(PLATFORMS)}
+DEFAULTS = {"mode": "off", "per_day": 3, "pick_at": "10:00", "away_after_h": 24, "platforms": list(PLATFORMS),
+            "times": []}
+MAX_PER_DAY = 8
 NOT_OWNER = ("model", "auto", "meta")
 _HM = re.compile(r"^([01]\d|2[0-3]):[0-5]\d$")
 
@@ -44,8 +50,21 @@ def settings(conn) -> dict:
     return out
 
 
-def validate(body: dict, slots: int) -> tuple[dict | None, str]:
-    """Settings from the Queue page form, or None and what is wrong."""
+def times(s: dict, slots: list[str]) -> list[str]:
+    """When the day's clips go out while it is on: its own times, or for settings saved before
+    there were times, the first per_day of the usual posting slots."""
+    own = sorted({str(t) for t in s.get("times") or [] if _HM.match(str(t))})
+    return own or sorted(slots)[:max(1, int(s["per_day"]))]
+
+
+def _minutes(hm: str) -> int:
+    return int(hm[:2]) * 60 + int(hm[3:])
+
+
+def validate(body: dict, slots: list[str], gap_min: int = 0) -> tuple[dict | None, str]:
+    """Settings from the Settings page form, or None and what is wrong. `slots` are the usual
+    posting times (posts.slots), the default when the form sends no times; `gap_min` is the
+    least time between automatic posts (<platform>.min_gap_min)."""
     s = dict(DEFAULTS)
     mode = str(body.get("mode", ""))
     if mode not in MODES:
@@ -56,14 +75,30 @@ def validate(body: dict, slots: int) -> tuple[dict | None, str]:
         s["away_after_h"] = int(body.get("away_after_h", DEFAULTS["away_after_h"]))
     except (TypeError, ValueError):
         return None, "clips per day and away after are whole numbers"
-    if not 1 <= s["per_day"] <= max(1, slots):
-        return None, f"clips per day is 1 to {slots} (one per posting slot)"
+    if not 1 <= s["per_day"] <= MAX_PER_DAY:
+        return None, f"clips per day is 1 to {MAX_PER_DAY}"
     if not 2 <= s["away_after_h"] <= 168:
         return None, "away after is 2 to 168 hours"
     pick_at = str(body.get("pick_at", DEFAULTS["pick_at"]))
     if not _HM.match(pick_at):
         return None, "pick time is HH:MM"
     s["pick_at"] = pick_at
+    raw = body.get("times")
+    if raw is None:
+        raw = times(s, slots)
+    if not isinstance(raw, list) or any(not _HM.match(str(t)) for t in raw):
+        return None, "posting times are HH:MM"
+    hms = sorted(str(t) for t in raw)
+    if len(set(hms)) != len(hms):
+        return None, "each clip needs its own posting time"
+    if len(hms) != s["per_day"]:
+        return None, f"choose a posting time for each of the {s['per_day']} clips"
+    for a, b in zip(hms, hms[1:]):
+        if _minutes(b) - _minutes(a) < gap_min:
+            return None, f"posting times are at least {gap_min} minutes apart ({a} and {b} are closer)"
+    if pick_at >= hms[0]:
+        return None, f"the pick time comes before the first posting time ({hms[0]})"
+    s["times"] = hms
     plats = body.get("platforms")
     if not isinstance(plats, list) or any(p not in PLATFORMS for p in plats) or (mode != "off" and not plats):
         return None, "choose Instagram, Facebook or both"
@@ -71,8 +106,8 @@ def validate(body: dict, slots: int) -> tuple[dict | None, str]:
     return s, "saved"
 
 
-def save(conn, body: dict, slots: int, by: str) -> tuple[bool, str]:
-    s, msg = validate(body, slots)
+def save(conn, body: dict, slots: list[str], by: str, gap_min: int = 0) -> tuple[bool, str]:
+    s, msg = validate(body, slots, gap_min)
     if s is None:
         return False, msg
     before = settings(conn)
@@ -97,6 +132,14 @@ def state(conn, now: float | None = None) -> dict:
     away = now >= away_at
     on = s["mode"] == "always" or (s["mode"] == "away" and away)
     return dict(s, away=away, on=on, last_decision=last, away_at=away_at if last else None)
+
+
+def plan_slots(conn, slots: list[str], by: str, now: float | None = None) -> list[str]:
+    """The times a new plan can take: its own while it is on, else the usual posting slots.
+    A decision by the owner means they are here, so with mode "away" it plans as usual."""
+    st = state(conn, now)
+    on = st["mode"] == "always" or (st["on"] and by in NOT_OWNER)
+    return times(st, slots) if on else list(slots)
 
 
 def auto_mode(st: dict, cfg, key: str) -> str:

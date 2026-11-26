@@ -345,7 +345,7 @@ def today(app) -> dict:
     return {
         "day": day, "now": time.time(),
         "plan": {"count": len(planned), "min": ap["plan_min"], "max": int(pc["max_per_day"]),
-                 "slots": list(pc["slots"]), "autopick_at": ap["plan_at"], "items": planned},
+                 "slots": ap["plan_slots"], "autopick_at": ap["plan_at"], "items": planned},
         "autopost": ap,
         "counts": counts, "clips_24h": made, "shortlist": postdesk.shortlist_info(conn),
         "stats_due": len(analytics.due(conn, app.cfg)),
@@ -395,31 +395,144 @@ def queue(app) -> dict:
                           (time.time() - 7 * 86400,)).fetchone()[0]
     return {"days": [{"day": d, "label": "Today" if d == today_s else d, "items": days[d]} for d in sorted(days)],
             "done_7d": n_done, "min_per_day": ap["plan_min"], "max_per_day": int(pc["max_per_day"]),
-            "slots": list(pc["slots"]), "autopick_at": ap["plan_at"],
+            "slots": ap["plan_slots"], "autopick_at": ap["plan_at"],
             "auto_on": [publish.LABELS[k] for k in auto_on], "autopost": ap}
 
 
+def _gap_min(cfg) -> int:
+    """The least time between automatic posts on any platform (<platform>.min_gap_min)."""
+    return max(int(cfg[k].get("min_gap_min", 0)) for k in publish.PLATFORMS)
+
+
 def autopost_view(app, conn) -> dict:
-    """Posting while away (autopost.py) for the Queue page card and the home screen."""
+    """Posting while away (autopost.py) for the Settings page and the home screen."""
     pc = app.cfg["posts"]
     st = autopost.state(conn)
     on = st["on"]
+    own = autopost.times(st, list(pc["slots"]))
     return {
         "mode": st["mode"], "per_day": st["per_day"], "pick_at": st["pick_at"], "away_after_h": st["away_after_h"],
-        "platforms": st["platforms"], "away": st["away"], "on": on, "last_decision": st["last_decision"],
-        "away_at": st["away_at"],
+        "platforms": st["platforms"], "times": own, "away": st["away"], "on": on,
+        "last_decision": st["last_decision"], "away_at": st["away_at"],
         "connected": [{"key": k, "label": publish.LABELS[k], "ready": publish.ready(app.cfg, k)} for k in publish.PLATFORMS],
         "modes": {k: autopost.auto_mode(st, app.cfg, k) for k in publish.PLATFORMS},
         "plan_min": int(st["per_day"]) if on else int(pc["min_per_day"]),
         "plan_at": st["pick_at"] if on else (pc["autopick_at"] if pc["autopick"] else ""),
-        "max_slots": len(pc["slots"]),
+        "plan_slots": own if on else list(pc["slots"]),
+        "slots": list(pc["slots"]), "gap_min": _gap_min(app.cfg), "max_per_day": autopost.MAX_PER_DAY,
     }
 
 
 def autopost_save(app, body: dict) -> tuple[int, dict]:
     conn = app.conn()
-    ok, msg = autopost.save(conn, body, len(app.cfg["posts"]["slots"]), str(body.get("source") or SOURCE)[:40])
+    ok, msg = autopost.save(conn, body, list(app.cfg["posts"]["slots"]), str(body.get("source") or SOURCE)[:40],
+                            _gap_min(app.cfg))
     return (200 if ok else 400), {"ok": ok, "message": msg, "autopost": autopost_view(app, conn)}
+
+
+# -- settings page -------------------------------------------------------------------------
+STYLE_MAX = 300
+AUTO_LABEL = {"off": "only by the Publish button", "approved": "approved clips at their slot",
+              "all": "approved and auto-picked clips at their slot"}
+
+
+def style_notes(conn, pc: dict) -> dict:
+    """Caption style notes ("apply to all future captions"): the newest posts.feedback_notes go to
+    the caption model with every draft."""
+    n = int(pc["feedback_notes"])
+    rows = conn.execute("SELECT id, t, text, candidate_id FROM post_feedback WHERE kind='style' AND text<>'' "
+                        "ORDER BY t DESC, id DESC").fetchall()
+    return {"used": n, "items": [{"id": r["id"], "t": r["t"], "text": r["text"], "clip": r["candidate_id"] or "",
+                                  "in_use": i < n} for i, r in enumerate(rows)]}
+
+
+def _hours(h) -> str:
+    h = float(h)
+    return f"{h:g} h" if h < 48 else f"{h / 24:g} days"
+
+
+def config_groups(cfg) -> list[dict]:
+    """The settings that live in clips.toml, read-only, for the Settings page."""
+    pc, cap, cl, bud, ret, cu = (cfg["posts"], cfg["capture"], cfg["clip"], cfg["budget"], cfg["retention"],
+                                 cfg["cleanup"])
+
+    def row(label, value, key):
+        return {"label": label, "value": str(value), "key": key}
+
+    publishing = []
+    for k in publish.PLATFORMS:
+        pk = cfg[k]
+        publishing.append(row(publish.LABELS[k], ("connected" if publish.ready(cfg, k) else "not connected")
+                              + ", automatic: " + AUTO_LABEL.get(pk.get("auto_publish", "off"), pk.get("auto_publish", "off")),
+                              f"{k}.auto_publish"))
+    publishing += [row("Automatic posts apart", f"at least {_gap_min(cfg)} min", "<platform>.min_gap_min"),
+                   row("Skip planned posts older than", _hours(cfg["instagram"]["max_overdue_h"]), "<platform>.max_overdue_h")]
+    return [
+        {"title": "Posting plan", "icon": "i-lucide-calendar-clock", "rows": [
+            row("Usual posting times", ", ".join(pc["slots"]), "posts.slots"),
+            row("Posts a day", f"{pc['min_per_day']} to {pc['max_per_day']}", "posts.min_per_day, max_per_day"),
+            row("Auto-pick", f"at {pc['autopick_at']}, from drafts of the last {_hours(pc['autopick_hours'])}"
+                if pc["autopick"] else "off", "posts.autopick_at"),
+            row("Captions drafted", f"newest {_hours(pc['lookback_h'])} of clips, {pc['options']} options each, "
+                f"at most {pc['max_caption_chars']} characters", "posts.lookback_h, options, max_caption_chars"),
+            row("Hashtags", f"{' '.join(pc['fixed_tags'])} + the streamer + {pc['extra_tags']} from a pool of "
+                f"{len(pc['hashtag_pool'])}, {pc['max_tags']} at most", "posts.fixed_tags, hashtag_pool"),
+        ]},
+        {"title": "Publishing", "icon": "i-lucide-send", "rows": publishing},
+        {"title": "Recording and clips", "icon": "i-lucide-radio-tower", "rows": [
+            row("Recorders at once", cap["max_recordings"], "capture.max_recordings"),
+            row("Quality, best first", ", ".join(cap["quality"]), "capture.quality"),
+            row("Clip length", f"{cl['min_len_s']} to {cl['max_len_s']} s, {cl['pre_roll_s']} s before the chat spike",
+                "clip.min_len_s, max_len_s, pre_roll_s"),
+            row("Clips per streamer", f"at most {bud['per_channel_per_hour']} an hour, {bud['global_per_hour']} an hour in all",
+                "budget.per_channel_per_hour, global_per_hour"),
+        ]},
+        {"title": "Storage", "icon": "i-lucide-hard-drive", "rows": [
+            row("Raw recordings", f"kept {_hours(ret['raw_max_age_h'])}, at most {ret['raw_quota_gb']} GB", "retention.raw_*"),
+            row("Clip videos", f"at most {ret['derived_quota_gb']} GB", "retention.derived_quota_gb"),
+            row("Video of rejected clips", f"deleted after {_hours(cu['rejected_after_h'])}", "cleanup.rejected_after_h"),
+            row("Video of clips never approved", f"deleted after {_hours(cu['unreviewed_after_h'])}",
+                "cleanup.unreviewed_after_h"),
+            row("Video of posted clips", f"deleted {_hours(cu['posted_after_h'])} after posting (Done deletes at once)",
+                "cleanup.posted_after_h"),
+        ]},
+        {"title": "Time", "icon": "i-lucide-clock", "rows": [
+            row("Time zone", cfg["run"]["timezone"], "run.timezone"),
+        ]},
+    ]
+
+
+def settings_view(app) -> dict:
+    conn = app.conn()
+    return {"autopost": autopost_view(app, conn), "style": style_notes(conn, app.cfg["posts"]),
+            "config": config_groups(app.cfg), "config_path": str(getattr(app.cfg, "path", "") or "")}
+
+
+def settings_save(app, body: dict) -> tuple[int, dict]:
+    """Caption style notes: add one, or stop using one (kept as kind style_off, not deleted)."""
+    conn = app.conn()
+    action = str(body.get("action") or "")
+    if action == "style_add":
+        text = " ".join(str(body.get("text") or "").split())
+        if not text:
+            return 400, {"ok": False, "message": "write the note first"}
+        if len(text) > STYLE_MAX:
+            return 400, {"ok": False, "message": f"keep it under {STYLE_MAX} characters"}
+        conn.execute("INSERT INTO post_feedback(candidate_id,t,source,kind,text) VALUES(?,?,?,?,?)",
+                     ("", time.time(), SOURCE, "style", text))
+        msg = "Style note added"
+    elif action == "style_off":
+        try:
+            nid = int(body.get("id"))
+        except (TypeError, ValueError):
+            return 400, {"ok": False, "message": "which note?"}
+        cur = conn.execute("UPDATE post_feedback SET kind='style_off' WHERE id=? AND kind='style'", (nid,))
+        if not cur.rowcount:
+            return 404, {"ok": False, "message": "that note is not in use"}
+        msg = "Style note no longer used"
+    else:
+        return 400, {"ok": False, "message": "unknown action"}
+    return 200, {"ok": True, "message": msg, "style": style_notes(conn, app.cfg["posts"])}
 
 
 def queue_done(app, body: dict) -> tuple[int, dict]:
@@ -812,6 +925,8 @@ def route(app, method: str, path: str, q: dict, body: dict | None = None) -> tup
             return 200, postdesk.api_feedback(app, q)
         if head == "queue" and not rest:
             return 200, queue(app)
+        if head == "settings" and not rest:
+            return 200, settings_view(app)
         if head == "streamers" and not rest:
             return 200, streamers(app)
         if head == "streamers" and len(rest) == 2 and rest[1] == "removal":
@@ -856,6 +971,8 @@ def route(app, method: str, path: str, q: dict, body: dict | None = None) -> tup
             return queue_done(app, body)
         if head == "autopost" and not rest:
             return autopost_save(app, body)
+        if head == "settings" and not rest:
+            return settings_save(app, body)
         if head == "streamers" and not rest:
             return streamer_action(app, body)
         if head == "scout" and not rest:

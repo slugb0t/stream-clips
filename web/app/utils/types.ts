@@ -251,13 +251,15 @@ export interface Queue {
   autopost: Autopost
 }
 
-/** Posting while away (Queue page card): settings plus whether it is on right now. */
+/** Posting while away (Settings page): settings plus whether it is on right now. */
 export interface Autopost {
   mode: 'off' | 'away' | 'always'
   per_day: number
   pick_at: string
   away_after_h: number
   platforms: string[]
+  /** when each clip goes out while it is on, sorted, one per clip */
+  times: string[]
   away: boolean
   on: boolean
   last_decision: number | null
@@ -266,7 +268,36 @@ export interface Autopost {
   modes: Record<string, string>
   plan_min: number
   plan_at: string
-  max_slots: number
+  /** the times new plans take right now: its own while it is on, else the usual ones */
+  plan_slots: string[]
+  /** the usual posting times (posts.slots) */
+  slots: string[]
+  /** automatic posts at least this many minutes apart */
+  gap_min: number
+  max_per_day: number
+}
+
+export interface StyleNote {
+  id: number
+  t: number
+  text: string
+  /** the clip it was written on, '' when added on the Settings page */
+  clip: string
+  /** among the newest ones the caption model is given */
+  in_use: boolean
+}
+
+export interface ConfigGroup {
+  title: string
+  icon: string
+  rows: { label: string, value: string, key: string }[]
+}
+
+export interface SettingsData {
+  autopost: Autopost
+  style: { used: number, items: StyleNote[] }
+  config: ConfigGroup[]
+  config_path: string
 }
 
 export interface Streamer {

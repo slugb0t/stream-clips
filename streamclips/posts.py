@@ -10,7 +10,7 @@ Nothing is published here: approved and auto-picked posts wait in the queue on t
 site. When fewer than posts.min_per_day posts were approved for the day by posts.autopick_at,
 the best-scored drafts are auto-picked (different streamers first) so the plan never runs dry.
 While posting while away is on (autopost.py) the pick runs at its own time, tops the day up to
-its own number and skips clips that should not go out unseen.
+its own number, skips clips that should not go out unseen and plans each clip at its own time.
 """
 
 from __future__ import annotations
@@ -350,15 +350,17 @@ def plan_rows(conn) -> list[dict]:
 
 
 def set_status(conn, cfg: Config, cid: str, status: str, by: str, **fields) -> None:
-    """Status change with planning: approving or auto-picking takes the next free slot."""
+    """Status change with planning: approving or auto-picking takes the next free slot (one of
+    posting while away's own times while it is on, autopost.plan_slots)."""
     now = time.time()
     extra = dict(fields)
     if status in ("approved", "auto_picked"):
         row = conn.execute("SELECT plan_day, status FROM posts WHERE candidate_id=?", (cid,)).fetchone()
         if not (row and row["plan_day"] and row["status"] in PLANNED):
             tz = ZoneInfo(cfg["run"]["timezone"])
-            slot = next_slot([r for r in plan_rows(conn) if r["candidate_id"] != cid], cfg["posts"]["slots"],
-                             datetime.now(tz))
+            local = datetime.now(tz)
+            slots = autopost.plan_slots(conn, list(cfg["posts"]["slots"]), by, local.timestamp())
+            slot = next_slot([r for r in plan_rows(conn) if r["candidate_id"] != cid], slots, local)
             if slot:
                 extra.setdefault("plan_day", slot[0])
                 extra.setdefault("slot", slot[1])
