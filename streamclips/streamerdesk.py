@@ -35,10 +35,34 @@ def state_label(state: str, game: str | None = None) -> str:
 RECORDABLE = ("eligible", "waiting_capacity", "skipped_by_owner", "other_category")
 
 
-def record(app, login: str, by: str) -> tuple[bool, str]:
+def slots(app, conn) -> dict:
+    """Recording slots for Record on the Status page: {max, used, recording, stops}. `stops` is
+    who gives up their slot when Record takes one and you leave the choice to the app: the same
+    rule as eligibility.admit (lowest rank, then most recorded time for their taste). Empty when
+    a slot is free, or when everyone recording was picked by you (then the new stream waits)."""
+    cfg = app.cfg
+    rows = conn.execute("SELECT * FROM channels WHERE enabled=1 ORDER BY cfg_order").fetchall()
+    recording = [r["login"] for r in rows if r["desired_capture"]]
+    n = int(cfg["capture"]["max_recordings"])
+    stops = ""
+    if recording and len(recording) >= n:
+        rank, _ = control.ranks(rows, control.load(conn))
+        run = db.active_run(conn)
+        now = time.time()
+        coverage = eligibility.coverage_since(conn, run["started_at"] if run else now - 86400, now)
+        factor = ({k: v["factor"] for k, v in taste.table(conn, cfg).items()}
+                  if cfg["taste"].get("slots", True) else {})
+        worst = max(recording, key=lambda l: (rank.get(l, control.RANK_AUTO),
+                                              coverage.get(l, 0.0) / max(factor.get(l, 1.0), 0.05)))
+        stops = worst if rank.get(worst, control.RANK_AUTO) > control.RANK_SWAP else ""
+    return {"max": n, "used": len(recording), "recording": recording, "stops": stops}
+
+
+def record(app, login: str, by: str, out: str = "") -> tuple[bool, str]:
     """Record this stream now: top priority until it ends (control.record_now, which also undoes
     Stop for this stream). Live in a category they are not recorded in: add it to their list first,
-    since the monitor only records a streamer in their own categories."""
+    since the monitor only records a streamer in their own categories. With `out`, that recording
+    gives up its slot until its stream ends (control.swap); without, the app picks (slots())."""
     conn = app.conn()
     ch = conn.execute("SELECT * FROM channels WHERE login=? AND enabled=1", (login,)).fetchone()
     if ch is None:
@@ -47,6 +71,10 @@ def record(app, login: str, by: str) -> tuple[bool, str]:
         return False, f"{login} is not live"
     if (control.load(conn).get(login) or {}).get("mode") == "never":
         return False, f"{login} is set to Off: switch them to Auto on the Streamers page first"
+    if out:
+        o = conn.execute("SELECT desired_capture FROM channels WHERE login=? AND enabled=1", (out,)).fetchone()
+        if out == login or o is None or not o["desired_capture"]:
+            return False, f"{out} is not being recorded; pick again"
     added = ""
     if ch["game_id"] and ch["game_id"] not in watch.ids_by_login(conn).get(login, set()):
         ok, msg = watch.join_category(conn, app.cfg, login, ch["game_id"], ch["game_name"], by)
@@ -55,6 +83,9 @@ def record(app, login: str, by: str) -> tuple[bool, str]:
         added = f", {ch['game_name']} added to their categories"
     elif not ch["game_id"] and ch["state"] == "other_category":
         return False, f"{login} is live without a category on Twitch"
+    if out:
+        ok, msg = control.swap(conn, login, out, by)
+        return ok, (f"{login}: recording this stream within a minute instead of {out}{added}" if ok else msg)
     ok, msg = control.record_now(conn, login, by)
     return ok, (f"{login}: recording this stream within a minute{added}" if ok else msg)
 
@@ -223,7 +254,7 @@ def handle(app, form: dict, source: str) -> tuple[bool, str]:
     if action == "record_now":
         return control.record_now(conn, login, source)
     if action == "record":
-        return record(app, login, source)
+        return record(app, login, source, q("out").lower())
     if action == "clear":
         return control.clear(conn, login, source)
     if action == "measure":
