@@ -14,6 +14,7 @@ All notable changes to this project are listed here. The format follows [Keep a 
 - A clip editor with a timeline, trim handles, split and delete.
 - Results: how posted clips did, fed back into clip budgets, ranking and posting slots.
 - A Get started guide on the review site's Today page for a new install: log in to Twitch with your own developer app first, then add the first streamers. An empty Streamers page says what to do next.
+- Logging in to Twitch from the review site: paste the app's Client ID, click Log in with Twitch and approve the code on Twitch, with no config edit, restart or terminal command. The token keeps the Client ID it was issued to, and every Twitch call uses it.
 - Find streamers: suggestions from live samples and Twitch clips in several categories, and adding or removing streamers with their categories on the site.
 - Daily Twitch top clips from the watched streamers, made into clips.
 - Instagram and Facebook Reels publishing, off by default, with numbers read back from Meta.

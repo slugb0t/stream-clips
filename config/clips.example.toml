@@ -5,7 +5,8 @@
 
 [twitch]
 # Public client ID of the Twitch developer app (not a secret). Public client type,
-# device code flow, scope user:read:chat only.
+# device code flow, scope user:read:chat only. Optional: leave REPLACE_ME to paste it on
+# the review site's Today page when logging in; the login keeps it. Set here, it wins.
 client_id = "REPLACE_ME"
 # The default category for every streamer, exactly as Twitch names it ("Just Chatting",
 # "Minecraft", "Grand Theft Auto VI"). Pick more per streamer on the Streamers page.

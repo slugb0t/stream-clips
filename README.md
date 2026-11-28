@@ -447,16 +447,19 @@ TikTok approves, and driving its website breaks its terms.
    type **Public** (the form requires an HTTPS redirect URL such as `https://localhost`;
    the device code flow does not use it). Copy the Client ID.
 5. **Config**: copy `config/clips.example.toml` to `/etc/clips/clips.toml` (0640
-   root:clips) and set `twitch.client_id`, the category (`twitch.category_name`),
-   `run.timezone` and `web.bind`.
+   root:clips) and set the category (`twitch.category_name`), `run.timezone` and
+   `web.bind`. `twitch.client_id` is optional: leave it as `REPLACE_ME` to paste the
+   Client ID on the review site in step 8 instead.
 6. **Review-site password**:
    `openssl rand -base64 18 > /etc/clips/secrets/web_password && chown root:clips /etc/clips/secrets/web_password && chmod 0640 /etc/clips/secrets/web_password`
 7. **Install a release**: on Proxmox, copy `deploy/deploy.env.example` to
    `deploy/deploy.env`, fill it in and run `deploy/deploy.sh`. Elsewhere, copy the tree
    to `/opt/clips/releases/<rev>` and run `deploy/install.sh <rev>` as root.
-8. **Twitch login**: `clips auth login`, then approve the code shown in a browser. Until
-   this and step 9 are done, the review site's Today page lists them under **Get started**
-   and ticks each one off.
+8. **Twitch login**: open the review site. Until this and step 9 are done, its Today page
+   lists them under **Get started** and ticks each one off. Paste the Client ID, click
+   **Log in with Twitch**, then approve the code on Twitch. The login keeps that Client ID,
+   so no restart is needed. In a terminal, `clips auth login` does the same with
+   `twitch.client_id` (or the Client ID of the last login).
 9. **Pick streamers**: open the review site's **Streamers** page and **Add** the Twitch
    streamers to watch, with their categories. More > **Find streamers** suggests some after
    a day of sampling. (Or list a first watch list under `[[channels]]` before the first start.)
@@ -475,7 +478,9 @@ TikTok approves, and driving its website breaks its terms.
 - Secrets never go in the config file or in git: the Twitch token is
   `/var/lib/clips/secrets/twitch_token.json` (0600, clips) and the review password is
   `/etc/clips/secrets/web_password` (0640, root:clips).
-- The Twitch token only has `user:read:chat`; the app never posts to Twitch.
+- The Twitch token only has `user:read:chat`; the app never posts to Twitch. Anyone who
+  can open the review site can also redo this login from Today's **Get started** card, which
+  only shows while the login is missing or failing.
 - Instagram and Facebook publishing are off unless `instagram.enabled` / `facebook.enabled` are set; the Page token is
   `/var/lib/clips/secrets/instagram.json` (0600, clips) and is scrubbed from errors and logs.
   Remove it with `clips ig logout`, or revoke it by removing the app in the Facebook settings.
@@ -490,7 +495,7 @@ TikTok approves, and driving its website breaks its terms.
 | Logs | `journalctl -u clips-monitor -u clips-chat -u clips-worker -f`, recorder: `journalctl -u clips-record@<login>` |
 | Stop everything | `systemctl stop 'clips-*'` |
 | Start everything | `systemctl start clips-monitor clips-chat clips-worker clips-web 'clips-record@*' clips-report.timer clips-retention.timer clips-backup-state.timer clips-topclips.timer clips-scout.timer` |
-| Twitch login | `clips auth login` (device code), `clips auth status` |
+| Twitch login | **Log in with Twitch** on Today while the login is missing; or `clips auth login` (device code), `clips auth status` |
 | Measured run | `clips run start --days 7`, `clips run status` |
 | Reports | `clips report` (files in `/var/lib/clips/reports/<run>/`); any window: `clips report --last-hours 6` |
 | Candidates | `clips candidates --status ready` |

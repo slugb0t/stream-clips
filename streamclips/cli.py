@@ -384,7 +384,16 @@ def main(argv=None) -> int:
         from . import twitch
         tw = cfg["twitch"]
         if args.action == "login":
-            twitch.device_login(tw["client_id"], tw["scopes"], cfg["paths"]["token_file"])
+            client_id = twitch.login_client_id(cfg)
+            if not client_id:
+                print(f"no Twitch app yet: set twitch.client_id in {cfg.path or '/etc/clips/clips.toml'}, "
+                      "or log in from the review site's Today page, which asks for it", file=sys.stderr)
+                return 1
+            try:
+                twitch.device_login(client_id, tw["scopes"], cfg["paths"]["token_file"])
+            except twitch.AuthError as exc:
+                print(exc, file=sys.stderr)
+                return 1
         elif args.action == "refresh":
             tok = twitch.refresh(tw["client_id"], cfg["paths"]["token_file"])
             print("refreshed; expires in", round(tok["expires_at"] - time.time()), "s")
