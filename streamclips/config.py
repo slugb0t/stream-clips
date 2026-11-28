@@ -417,7 +417,7 @@ DEFAULTS: dict[str, Any] = {
         # "failed": a post that will not go out by itself any more; "retry": each failed try that
         # another follows; "published": each post that went out
         "events": ["failed"],
-        "site_url": "",  # review site address for clip links, e.g. http://pve.example.ts.net:8090
+        "site_url": "",  # review site address for clip links, e.g. http://clips.example.ts.net:8090
         "username": "clips",
         "webhook_path": "/var/lib/clips/secrets/discord.json",
         "timeout_s": 10,

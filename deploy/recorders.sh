@@ -1,4 +1,6 @@
 #!/usr/bin/env bash
+# SPDX-FileCopyrightText: 2026 slugb0t
+# SPDX-License-Identifier: MIT
 # Starts and stops the per-streamer recorder units (clips-record@<login>) to match the watch list in
 # the state database (channels.enabled). Runs as root from clips-recorders.service, which
 # clips-recorders.path starts when the review site changes the watch list (it writes

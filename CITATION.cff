@@ -1,0 +1,28 @@
+cff-version: 1.2.0
+message: If you use this software, please cite it using the metadata from this file.
+type: software
+title: stream-clips
+abstract: >-
+  Self-hosted Twitch clip finder. It records only the time streamers spend in chosen
+  categories, finds chat activity spikes, and turns them into captioned portrait clips
+  with local speech recognition and a local language model, for review on a private site
+  and optional posting to Instagram and Facebook Reels.
+authors:
+  - alias: slugb0t
+    website: "https://github.com/slugb0t"
+repository-code: "https://github.com/slugb0t/stream-clips"
+license: MIT
+keywords:
+  - twitch
+  - twitch-clips
+  - clip-generator
+  - highlights
+  - vertical-video
+  - captions
+  - speech-to-text
+  - faster-whisper
+  - ffmpeg
+  - local-llm
+  - self-hosted
+  - instagram-reels
+  - facebook-reels

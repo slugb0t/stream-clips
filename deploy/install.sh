@@ -1,4 +1,6 @@
 #!/usr/bin/env bash
+# SPDX-FileCopyrightText: 2026 slugb0t
+# SPDX-License-Identifier: MIT
 # Runs on the service host (or inside the container) as root. Activates release <rev> (deploy or rollback).
 #   install.sh <rev> [--restart-recorders]
 # Recorders that are currently capturing keep running the old code unless

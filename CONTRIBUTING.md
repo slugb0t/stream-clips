@@ -1,0 +1,94 @@
+# Contributing
+
+Thanks for helping. Bug reports, fixes, docs and new ideas are all welcome.
+
+By taking part you agree to the [Code of Conduct](CODE_OF_CONDUCT.md). Security problems go through [SECURITY.md](SECURITY.md), not a public issue.
+
+## Ways to help
+
+| You want to | Do this |
+|---|---|
+| Report a bug | Open an issue with the **Bug report** form |
+| Ask for a feature | Open an issue with the **Feature request** form |
+| Fix something small (a typo, a wrong step) | Open a pull request straight away |
+| Change how the pipeline works | Open an issue first, so we can agree on the approach before you write it |
+
+## Set up
+
+```bash
+git clone https://github.com/slugb0t/stream-clips.git
+cd stream-clips
+python3.13 -m venv .venv
+.venv/bin/pip install -r requirements.txt
+pnpm --dir web install
+```
+
+You do not need a GPU, a Twitch account or a Meta app to work on most of the code. The tests use fakes for Twitch, the Graph API and the caption model.
+
+Without an NVIDIA GPU, `requirements.txt` may not install. `pip install requests websockets pillow` is enough for the unit tests; the ones that need the GPU, ffmpeg or the models skip.
+
+## Check your change
+
+These must pass before a pull request is merged:
+
+```bash
+python -m unittest discover -s tests   # tests that need the GPU, ffmpeg or models skip without them
+pnpm --dir web test                    # when the review site changed
+pnpm --dir web typecheck               # when the review site changed
+```
+
+`tests/synthetic_pipeline.py` is an end-to-end check with a fake live stream. It needs ffmpeg and the GPU, so run it on a service host when you change recording, timing or rendering.
+
+## Rules for the code
+
+- **Nothing personal.** No IP addresses, host names, account names, people's names, email addresses, tokens or webhook URLs in code, docs, tests or commit messages. Use placeholders such as `<address>`, the addresses set aside for examples (`192.0.2.0/24`, `example.ts.net`), and made-up logins such as `example_streamer` in tests.
+- **Secrets stay out of the config file and out of git.** They live in files under `/var/lib/clips/secrets` and `/etc/clips/secrets`, are read only by the `clips` user, and never appear in errors, logs or messages.
+- **Nothing is posted unless the owner turns it on.** Publishing stays off by default, and every new way to post needs its own setting.
+- **Settings live in the config file.** Nothing about one setup is hardcoded. A new setting needs a default in `streamclips/config.py` and a line in `config/clips.example.toml`.
+- **A test for each change in behavior,** in `tests/` (Python) or `web/tests/` (the review site).
+- **License header.** Each shell script has these two lines after the `#!` line, so the license travels with the file when someone copies it on its own. In a new script, put your own GitHub name and the year:
+
+  ```bash
+  # SPDX-FileCopyrightText: 2026 slugb0t
+  # SPDX-License-Identifier: MIT
+  ```
+
+## Rules for the docs
+
+- Plain language and short steps. Say why, not only what.
+- The README, `config/clips.example.toml` and the code must agree.
+- No em or en dashes. Use a plain hyphen or rewrite the sentence.
+
+## Commits
+
+One line: `type: :gitmoji: Capitalized subject`, where the [gitmoji](https://gitmoji.dev) fits the type.
+
+| Type | For | Example |
+|---|---|---|
+| `feat` | Something new for users | `feat: :sparkles: Add a clip editor to the site` |
+| `fix` | A bug fix | `fix: :bug: Keep clips without speech from failing in the speaker filter` |
+| `docs` | Docs only | `docs: :memo: Document the tighter-cut experiment` |
+| `test` | Tests only | `test: :white_check_mark: Cover publish retries` |
+| `ci` | The workflows | `ci: :construction_worker: Run the unit tests on every push` |
+| `chore` | Everything else | `chore: :wrench: Keep LF line endings for scripts and units` |
+
+## Pull requests
+
+- Keep each one to one change.
+- Fill in the template's checklist.
+- Add a line to `CHANGELOG.md` under **Unreleased** for anything a user would notice.
+
+## Releases (maintainers)
+
+Versions follow [Semantic Versioning](https://semver.org): `MAJOR.MINOR.PATCH`. Tagged releases are the fixed versions to cite.
+
+1. In `CHANGELOG.md`, rename **Unreleased** to the version and today's date, and start a new empty **Unreleased**.
+2. In `CITATION.cff`, set `version` and `date-released`.
+3. In `codemeta.json`, set `version` and `dateModified` (and `datePublished` on the first release).
+4. Commit with `chore: :bookmark: Release vX.Y.Z`, then tag it `vX.Y.Z` and push the tag.
+5. Make a GitHub release from the tag, with the changelog section as its notes.
+6. Once the repository is public, Zenodo archives each release and gives it a DOI. Add the DOI to `CITATION.cff` (`doi`), `codemeta.json` (`identifier`) and the README.
+
+## License
+
+Contributions are licensed under the [MIT License](LICENSE), the same as the rest of the project.

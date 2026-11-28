@@ -1,4 +1,6 @@
 #!/bin/sh
+# SPDX-FileCopyrightText: 2026 slugb0t
+# SPDX-License-Identifier: MIT
 # Management wrapper: always runs the app as the clips user with the service environment.
 set -a
 . /etc/clips/clips.env

@@ -1,0 +1,64 @@
+name: Bug report
+description: Something in recording, clips, captions, the review site or publishing does not work as described.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting. Before pasting logs, remove tokens, webhook URLs, passwords, addresses, host names and account names, or replace them with placeholders such as `<address>`.
+  - type: dropdown
+    id: part
+    attributes:
+      label: Which part
+      options:
+        - Recording or the category check
+        - Chat spikes and clip timing
+        - Captions or speech recognition
+        - Rendering or layouts
+        - Post desk or the caption model
+        - Review site
+        - Instagram or Facebook publishing
+        - Discord messages
+        - Find streamers or Twitch top clips
+        - Install, deploy or systemd units
+        - Something else
+    validations:
+      required: true
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened
+      description: What you did, and what you saw.
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What you expected
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. clips status
+        2. ...
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs
+      description: "For example `journalctl -u clips-worker --since '1 hour ago'`. It is shown as code, so no need for backticks."
+      render: shell
+  - type: input
+    id: version
+    attributes:
+      label: stream-clips version
+      description: "The release or commit, or the active release on the host: `readlink -f /opt/clips/current`"
+    validations:
+      required: true
+  - type: input
+    id: host
+    attributes:
+      label: Host
+      description: For example Debian 13 in a Proxmox LXC, NVIDIA driver 580, ffmpeg 7.1

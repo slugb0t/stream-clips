@@ -1,0 +1,27 @@
+# Opens one pull request a month for each group of dependency updates.
+# CUDA-bound packages (nvidia-*, ctranslate2) must match the host driver, so only patch updates come for them.
+version: 2
+updates:
+  - package-ecosystem: pip
+    directory: /
+    schedule:
+      interval: monthly
+    commit-message:
+      prefix: chore
+    groups:
+      python:
+        patterns: ["*"]
+    ignore:
+      - dependency-name: "nvidia-*"
+        update-types: ["version-update:semver-major", "version-update:semver-minor"]
+      - dependency-name: ctranslate2
+        update-types: ["version-update:semver-major", "version-update:semver-minor"]
+  - package-ecosystem: npm
+    directory: /web
+    schedule:
+      interval: monthly
+    commit-message:
+      prefix: chore
+    groups:
+      web:
+        patterns: ["*"]

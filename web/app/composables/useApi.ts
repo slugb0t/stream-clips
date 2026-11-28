@@ -6,7 +6,7 @@ export function useApi() {
 
   async function post<T>(path: string, body: Record<string, unknown>): Promise<T | null> {
     try {
-      return await $fetch<T>(path, { method: 'POST', body: { source: 'dorian', ...body } })
+      return await $fetch<T>(path, { method: 'POST', body: { source: 'owner', ...body } })
     } catch (e) {
       toast.add({ title: 'Not done', description: errorText(e), color: 'error', icon: 'i-lucide-circle-alert' })
       return null

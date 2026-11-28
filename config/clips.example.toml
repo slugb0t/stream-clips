@@ -168,7 +168,7 @@ port = 8090
 [notify]
 # Discord messages through a channel webhook stored by `clips notify set` (never printed).
 # events = ["failed"]  # add "retry" and/or "published" for more
-# site_url = "http://pve.example.ts.net:8090"  # review site address for post links
+# site_url = "http://clips.example.ts.net:8090"  # review site address for post links
 
 [scout]
 # Find streamers (clips-scout.timer): live samples every 10 minutes, Twitch clips once a day.

@@ -1,4 +1,6 @@
 #!/usr/bin/env bash
+# SPDX-FileCopyrightText: 2026 slugb0t
+# SPDX-License-Identifier: MIT
 # Package this tree, push it into a Proxmox LXC container and activate it.
 #   deploy/deploy.sh [--restart-recorders]
 # Settings come from the environment or from deploy/deploy.env (not committed):

@@ -6,7 +6,10 @@ on the Streamers page), detects chat
 activity spikes per channel and turns them into captioned 1080x1920 portrait clips for
 manual review. A post desk drafts captions and hashtags for each clip with a local
 language model and keeps a daily posting plan. Everything runs locally: no paid APIs,
-subscriptions or upload services, and nothing is published automatically.
+subscriptions or upload services, and nothing is published unless you turn on
+Instagram or Facebook publishing.
+
+Licensed under [MIT](LICENSE). To cite it, see [Citing](#citing).
 
 ## How it works
 
@@ -463,7 +466,7 @@ TikTok approves, and driving its website breaks its terms.
   machine's address to make the site tailnet-only. Form posts must come from the site
   itself (Origin or Referer check).
 - Chat messages and transcripts reach the caption model as material, not instructions;
-  its output is cleaned (profanity, links, tags, mentions) and nothing is posted unreviewed.
+  its output is cleaned (profanity, links, tags, mentions) before anyone sees it.
 - Secrets never go in the config file or in git: the Twitch token is
   `/var/lib/clips/secrets/twitch_token.json` (0600, clips) and the review password is
   `/etc/clips/secrets/web_password` (0640, root:clips).
@@ -568,3 +571,30 @@ capturing keep running until `deploy/deploy.sh --restart-recorders`. Roll back w
 - `tests/synthetic_pipeline.py`: end-to-end timing check with a fake live HLS source
   (ads, missing segments, a discontinuity) through the real recorder and worker. Run it
   on the service host; it needs ffmpeg and the GPU.
+
+## Responsible use
+
+- Clips are made from other people's streams. Recording, editing and reposting them can
+  break Twitch's, Instagram's or Facebook's terms, or the streamer's rights, unless you have
+  permission. Get it before posting, and credit the streamer (`posts.credit` does this).
+- Respect each platform's rate and posting limits. The defaults stay well inside them.
+- Keep the review site private (see [Security notes](#security-notes)). It can post to
+  your accounts.
+
+## Contributing
+
+Bug reports, fixes and ideas are welcome. See [CONTRIBUTING.md](CONTRIBUTING.md) for the
+set-up, the checks and the commit style, and [SECURITY.md](SECURITY.md) to report a
+security problem privately. Everyone taking part follows the
+[Code of Conduct](CODE_OF_CONDUCT.md). Changes are listed in [CHANGELOG.md](CHANGELOG.md).
+
+## Citing
+
+If you use stream-clips in research or a project, please cite it with the metadata in
+[CITATION.cff](CITATION.cff) (GitHub's **Cite this repository** button reads it).
+[codemeta.json](codemeta.json) holds the same metadata for software catalogs.
+
+## License
+
+[MIT](LICENSE). The Montserrat fonts in `assets/fonts` are under the SIL Open Font License
+1.1 ([OFL-Montserrat.txt](assets/fonts/OFL-Montserrat.txt)).
