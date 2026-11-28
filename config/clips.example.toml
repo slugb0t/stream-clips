@@ -23,6 +23,15 @@ device = "cuda"
 compute_type = "int8_float16"
 # gap_fill = true             # second pass for screaming the voice filter drops (see README)
 
+[clip]
+# Tighter cuts: shadow saves proposed timing while rendering the baseline; on applies
+# safe proposals to new detector clips. Story versions and Twitch top clips keep their cuts.
+cut_mode = "off"
+tight_pre_roll_s = 10
+tight_post_peak_s = 8
+tight_min_len_s = 20
+tight_max_len_s = 40
+
 [render]
 default_layout = "fullwidth_blur"
 caption_style = "gamer"       # gamer | highlight | bounce | classic (also settable per channel)
