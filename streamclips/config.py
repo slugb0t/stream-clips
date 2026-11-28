@@ -100,6 +100,12 @@ DEFAULTS: dict[str, Any] = {
         "refine_max_shift_s": 5,
         "media_wait_max_s": 900,
         "gap_tolerance_s": 0.6,
+        # First post-pilot quality experiment: propose only until explicitly enabled.
+        "cut_mode": "off",  # off | shadow (record proposal) | on (render proposal)
+        "tight_pre_roll_s": 10,
+        "tight_post_peak_s": 8,
+        "tight_min_len_s": 20,
+        "tight_max_len_s": 40,
     },
     "asr": {
         "model": "large-v3-turbo",

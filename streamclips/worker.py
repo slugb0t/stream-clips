@@ -18,10 +18,10 @@ import time
 from datetime import datetime
 from pathlib import Path
 
-from . import caption_text, db, editor, eligibility, layout, media, render, speaker, taste, topclips, watch
+from . import caption_text, cuts, db, editor, eligibility, layout, media, render, speaker, taste, topclips, watch
 from .asr import ASR
 from .captions import write_files
-from .config import Config
+from .config import Config, behaviour_hash
 
 log = logging.getLogger("clips.worker")
 
@@ -36,6 +36,7 @@ def _flags(row) -> list[str]:
 class Worker:
     def __init__(self, cfg: Config):
         self.cfg = cfg
+        cuts.validate(cfg["clip"])
         self.conn = db.connect(cfg["paths"]["state_db"])
         db.init(self.conn)
         self.asr = ASR(cfg["asr"])
@@ -299,6 +300,9 @@ class Worker:
         r_s, r_e = max(r_s, s_rel - shift), min(r_e, e_rel + shift)
         r_s = min(r_s, cand["media_onset"] - t0 - 3)
         r_s = max(r_s, lo)
+        cut = cuts.select(r_s, r_e, cand["media_onset"] - t0, cand["media_peak"] - t0,
+                          tr["segments"], c, preset=cand["preset"], source=cand["source"])
+        r_s, r_e = cut.start, cut.end
         dur = r_e - r_s
         words = [w for seg in tr["segments"] for w in seg["words"]]
         # The webcam as last measured, checked against this clip's own frames (layout.py).
@@ -358,6 +362,7 @@ class Worker:
                        "facecam": rcfg.get("facecam") if rcfg.get("layout") == "gameplay_facecam" else None,
                        "facecam_height": rcfg.get("facecam_height"), "layout_from": layout_info},
             "speaker": speaker_info,
+            "cut": {**cut.evidence(), "render_config_hash": behaviour_hash(self.cfg)},
             "files": {"portrait": out_cap.name, "clean": out_clean.name, "srt": srt.name, "snippet": str(snippet)},
             "rendered_at": time.time(),
         }
@@ -367,6 +372,7 @@ class Worker:
                     "features": meta["detection"], "duration_s": round(dur, 2),
                     "pre_roll_s": round(cand["media_onset"] - refined_start, 2),
                     "post_peak_s": round(refined_end - cand["media_peak"], 2),
+                    "cut": meta["cut"],
                     "chat_excerpt": chat.get("excerpt", [])[-40:]}
         (cdir / f"{prefix}evidence.json").write_text(json.dumps(evidence, ensure_ascii=False))
         day = datetime.fromtimestamp(cand["media_onset"]).strftime("%Y-%m-%d")
