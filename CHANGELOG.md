@@ -26,6 +26,7 @@ All notable changes to this project are listed here. The format follows [Keep a 
 ### Changed
 
 - Actions taken on the review site are recorded as `owner`.
+- The example config starts with no streamers: pick them on the review site's Streamers page, or list a first watch list under `[[channels]]`.
 
 ### Fixed
 

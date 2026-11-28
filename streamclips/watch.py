@@ -45,8 +45,8 @@ NON_GAMES = {
 
 # -- pure helpers (tested) --------------------------------------------------------------------
 def normalize_login(raw) -> str | None:
-    """A Twitch login from what was typed or pasted: kaicenat, @KaiCenat, twitch.tv/kaicenat,
-    https://www.twitch.tv/kaicenat/videos. None if it can't be one."""
+    """A Twitch login from what was typed or pasted: example_streamer, @Example_Streamer,
+    twitch.tv/example_streamer, https://www.twitch.tv/example_streamer/videos. None if it can't be one."""
     s = str(raw or "").strip().lower()
     s = re.sub(r"^(https?://)?((www|m)\.)?twitch\.tv/", "", s)
     s = s.lstrip("@").split("/")[0].split("?")[0].strip()
