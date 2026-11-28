@@ -146,12 +146,20 @@ port = 8090
 # enabled = false  # true after `clips ig login`
 # auto_publish = "off"  # "approved", or "all" to include auto-picks
 # min_gap_min = 120
+# max_attempts = 4
+# retry_after_min = [10, 30, 60]  # wait after each failed try; the last repeats
+# containers_per_try = 3  # fresh uploads when Instagram will not take the video
 
 [facebook]
 # Facebook Reels on the Page linked to the Instagram account (same `clips ig login`).
 # enabled = false
 # auto_publish = "off"
 # min_gap_min = 120
+
+[notify]
+# Discord messages through a channel webhook stored by `clips notify set` (never printed).
+# events = ["failed"]  # add "retry" and/or "published" for more
+# site_url = "http://pve.example.ts.net:8090"  # review site address for post links
 
 [scout]
 # Find streamers (clips-scout.timer): live samples every 10 minutes, Twitch clips once a day.
