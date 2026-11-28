@@ -17,7 +17,7 @@ from datetime import datetime
 from pathlib import Path
 
 from . import (analytics, autopost, control, db, editor, eligibility, eventlog, instagram, layout, notify, postdesk, posts,
-               profiles, publish, scout, streamerdesk, taste, topclips, watch)
+               profiles, publish, scout, streamerdesk, taste, topclips, twitch, watch)
 
 log = logging.getLogger("clips.api")
 
@@ -358,22 +358,53 @@ def today(app) -> dict:
     }
 
 
-# What client_id is before the owner puts their own Twitch app's in (config default, example file)
-PLACEHOLDER_CLIENT_IDS = {"", "REPLACE_ME"}
-
-
 def setup_view(app, conn, auth: dict | None = None) -> dict:
-    """The first steps of a new install, in order: the owner's own Twitch app and its login
-    (`twitch.client_id`, then `clips auth login`), then the first streamers. Today and Streamers
-    show what is left until `done`."""
+    """The first steps of a new install, in order: the owner's own Twitch app and its login (the
+    Client ID pasted on Today, or twitch.client_id, then Log in with Twitch), then the first
+    streamers. Today and Streamers show what is left until `done`."""
     if auth is None:
         auth = db.meta_get(conn, "auth_state", {}) or {}
     logged_in = bool(auth.get("ok"))
-    has_app = logged_in or str(app.cfg["twitch"].get("client_id") or "").strip() not in PLACEHOLDER_CLIENT_IDS
+    from_config = twitch.configured_client_id(app.cfg)
+    client_id = twitch.login_client_id(app.cfg)
+    error = None if logged_in else (auth.get("error") or None)
     n = conn.execute("SELECT COUNT(*) FROM channels WHERE enabled=1").fetchone()[0]
-    return {"app": has_app, "login": logged_in, "login_error": None if logged_in else (auth.get("error") or None),
+    return {"app": logged_in or bool(client_id), "login": logged_in,
+            # "no login yet" is what the card already says; any other error is worth showing
+            "login_error": None if error == twitch.NO_TOKEN else error,
+            "client_id": client_id, "client_id_source": "config" if from_config else ("saved" if client_id else ""),
+            "login_flow": app.login_flow().status(),
             "streamers": n, "config_path": app.cfg.path or "/etc/clips/clips.toml",
-            "done": has_app and logged_in and n > 0}
+            "done": logged_in and n > 0}
+
+
+def twitch_login(app, body: dict | None) -> tuple[int, dict]:
+    """Log in to Twitch from the site: {"action": "start", "client_id"} gets a code to approve on
+    Twitch (the Client ID only while clips.toml has none), {"action": "cancel"} drops it. GET
+    /api/twitch/login tells when it is approved."""
+    body = body or {}
+    flow = app.login_flow()
+    if body.get("action") == "cancel":
+        return 200, flow.cancel()
+    if body.get("action") != "start":
+        return 400, {"error": "unknown action"}
+    client_id = twitch.configured_client_id(app.cfg)
+    if not client_id:
+        client_id = "".join(str(body.get("client_id") or "").split())
+        if not client_id:
+            return 400, {"error": "Paste your app's Client ID first."}
+        if not twitch.CLIENT_ID_RE.match(client_id):
+            return 400, {"error": "That does not look like a Client ID: it is about 30 letters and digits, "
+                                  "shown under the app's name in the Twitch console."}
+    try:
+        return 200, flow.start(client_id)
+    except twitch.AuthError as exc:
+        if twitch.configured_client_id(app.cfg):
+            return 400, {"error": f"{exc}. It comes from twitch.client_id in {app.cfg.path or '/etc/clips/clips.toml'}: "
+                                  "fix it there and restart the services."}
+        return 400, {"error": f"{exc}. Check that you copied the Client ID of a Public app."}
+    except Exception as exc:  # Twitch unreachable
+        return 502, {"error": f"Could not reach Twitch ({type(exc).__name__}); try again in a minute."}
 
 
 def queue(app) -> dict:
@@ -1005,6 +1036,8 @@ def route(app, method: str, path: str, q: dict, body: dict | None = None) -> tup
             return twitch_categories(app, q)
         if head == "twitch" and rest == ["top"]:
             return twitch_top(app)
+        if head == "twitch" and rest == ["login"]:
+            return 200, app.login_flow().status()
         if head == "review" and not rest:
             return 200, review(app, q)
         if head == "candidates" and len(rest) == 1:
@@ -1042,6 +1075,8 @@ def route(app, method: str, path: str, q: dict, body: dict | None = None) -> tup
             return settings_save(app, body)
         if head == "streamers" and not rest:
             return streamer_action(app, body)
+        if head == "twitch" and rest == ["login"]:
+            return twitch_login(app, body)
         if head == "scout" and not rest:
             return scout_action(app, body)
         if head == "edit" and len(rest) == 1:

@@ -210,10 +210,25 @@ export interface Disk { raw_gb: number, raw_quota_gb: number, media_used_gb: num
 export interface Run { run_id: string, started_at: number, planned_end: number, ended_at: number | null, day: number }
 
 /** First steps of a new install: the owner's own Twitch app and login, then the first streamers. */
+/** A Twitch login started from the site: the code to approve while pending, then the result. */
+export interface LoginFlow {
+  state: 'idle' | 'pending' | 'ok' | 'error'
+  user_code?: string
+  verification_uri?: string
+  expires_in?: number
+  client_id?: string
+  user_login?: string | null
+  error?: string
+}
+
 export interface Setup {
   app: boolean
   login: boolean
   login_error: string | null
+  /** The Client ID a login uses: from clips.toml, or the one pasted for the last login */
+  client_id: string
+  client_id_source: 'config' | 'saved' | ''
+  login_flow: LoginFlow
   streamers: number
   config_path: string
   done: boolean

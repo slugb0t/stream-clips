@@ -1,16 +1,69 @@
 <script setup lang="ts">
-import type { Setup } from '~/utils/types'
+import type { LoginFlow, Setup } from '~/utils/types'
 import { inline } from '~/utils/markdown'
+import { codeTimeLeft, errorText } from '~/utils/text'
 
 // The first steps of a new install, shown on Today until they are done. Step 1 is the owner's own
 // Twitch developer app and its login, since every Twitch check (live status, chat, adding a
-// streamer) runs on it. Step 2 is the first streamers.
+// streamer) runs on it. The Client ID is pasted here and the login approved on Twitch, so nothing
+// is typed on the server. Step 2 is the first streamers.
 const props = defineProps<{ setup: Setup }>()
+const emit = defineEmits<{ refresh: [] }>()
 
-const RESTART = 'systemctl restart clips-monitor clips-chat clips-worker clips-web clips-posts'
 const twitchDone = computed(() => props.setup.app && props.setup.login)
 const streamersDone = computed(() => props.setup.streamers > 0)
 const doneCount = computed(() => Number(twitchDone.value) + Number(streamersDone.value))
+
+// twitch.client_id in clips.toml wins; otherwise the owner pastes one (kept from the last login)
+const fromConfig = computed(() => props.setup.client_id_source === 'config')
+const clientId = ref(fromConfig.value ? '' : props.setup.client_id)
+// Only the first value comes from Today: after that this card asks the server itself, so an older
+// Today answer never hides a code that is waiting for approval.
+const flow = ref<LoginFlow>(props.setup.login_flow)
+const pending = computed(() => flow.value.state === 'pending')
+// Twitch took the Client ID once it gave a code, so the app step is done from then on
+const appDone = computed(() => props.setup.app || pending.value || flow.value.state === 'ok')
+const starting = ref(false)
+const startError = ref('')
+const { copy } = useShare()
+
+async function start() {
+  startError.value = ''
+  starting.value = true
+  try {
+    flow.value = await $fetch<LoginFlow>('/api/twitch/login', { method: 'POST', body: { action: 'start', client_id: clientId.value } })
+  } catch (e) {
+    startError.value = errorText(e)
+  } finally {
+    starting.value = false
+  }
+}
+
+async function cancel() {
+  try {
+    flow.value = await $fetch<LoginFlow>('/api/twitch/login', { method: 'POST', body: { action: 'cancel' } })
+  } catch {
+    flow.value = { state: 'idle' }
+  }
+}
+
+async function check() {
+  try {
+    flow.value = await $fetch<LoginFlow>('/api/twitch/login')
+    if (flow.value.state === 'ok') emit('refresh')
+  } catch {
+    // a missed check; the next one tries again
+  }
+}
+
+// While the code waits for approval, ask every 3 seconds. Once approved, Today reloads and ticks
+// the step off.
+let timer: ReturnType<typeof setInterval> | undefined
+watch(pending, (p) => {
+  clearInterval(timer)
+  timer = p ? setInterval(check, 3000) : undefined
+}, { immediate: true })
+onBeforeUnmount(() => clearInterval(timer))
 </script>
 
 <template>
@@ -49,7 +102,7 @@ const doneCount = computed(() => Number(twitchDone.value) + Number(streamersDone
 
           <ol v-if="!twitchDone" class="space-y-4 text-sm">
             <li class="flex gap-2.5">
-              <UIcon :name="setup.app ? 'i-lucide-circle-check' : 'i-lucide-circle'" class="mt-0.5 size-4 flex-none" :class="setup.app ? 'text-success' : 'text-dimmed'" />
+              <UIcon :name="appDone ? 'i-lucide-circle-check' : 'i-lucide-circle'" class="mt-0.5 size-4 flex-none" :class="appDone ? 'text-success' : 'text-dimmed'" />
               <div class="min-w-0 flex-1 space-y-2">
                 <p>
                   <b>Register an app</b> in the Twitch developer console: Client Type <b>Public</b>, OAuth Redirect URL
@@ -57,7 +110,7 @@ const doneCount = computed(() => Number(twitchDone.value) + Number(streamersDone
                   (the form needs one; it is not used). Copy its <b>Client ID</b>.
                 </p>
                 <UButton
-                  v-if="!setup.app"
+                  v-if="!appDone"
                   to="https://dev.twitch.tv/console/apps"
                   target="_blank"
                   label="Open the Twitch console"
@@ -69,31 +122,63 @@ const doneCount = computed(() => Number(twitchDone.value) + Number(streamersDone
               </div>
             </li>
             <li class="flex gap-2.5">
-              <UIcon :name="setup.app ? 'i-lucide-circle-check' : 'i-lucide-circle'" class="mt-0.5 size-4 flex-none" :class="setup.app ? 'text-success' : 'text-dimmed'" />
-              <div class="min-w-0 flex-1 space-y-2">
-                <p>
-                  <b>Put the Client ID in the config</b>: in
-                  <code class="rounded bg-elevated px-1 py-0.5 font-mono text-[0.85em]">{{ setup.config_path }}</code>, under
-                  <code class="rounded bg-elevated px-1 py-0.5 font-mono text-[0.85em]">[twitch]</code>, set
-                  <code class="rounded bg-elevated px-1 py-0.5 font-mono text-[0.85em]">client_id = "your Client ID"</code>.
-                  <template v-if="!setup.app">
-                    Then restart the services:
-                  </template>
-                </p>
-                <CommandLine v-if="!setup.app" :command="RESTART" />
-              </div>
-            </li>
-            <li class="flex gap-2.5">
               <UIcon :name="setup.login ? 'i-lucide-circle-check' : 'i-lucide-circle'" class="mt-0.5 size-4 flex-none" :class="setup.login ? 'text-success' : 'text-dimmed'" />
               <div class="min-w-0 flex-1 space-y-2">
-                <p><b>Log in</b> on the server:</p>
-                <CommandLine command="clips auth login" />
-                <p class="text-muted">
-                  It prints a code. Open <b>twitch.tv/activate</b>, enter the code and approve. This step turns green within a minute.
-                </p>
-                <p v-if="setup.login_error" class="text-xs text-muted">
-                  Last check: <MarkdownInline :parts="inline(setup.login_error)" />
-                </p>
+                <template v-if="flow.state === 'ok'">
+                  <p class="text-success">
+                    Logged in as <b>{{ flow.user_login || 'your account' }}</b>.
+                  </p>
+                </template>
+
+                <template v-else-if="pending">
+                  <p>
+                    <b>Approve on Twitch</b>: open Twitch, enter this code if it is not filled in already, and click <b>Authorize</b>.
+                  </p>
+                  <div class="flex items-center gap-1">
+                    <span class="rounded-lg border border-default bg-default px-3 py-1 font-mono text-lg font-bold tracking-[0.2em]">{{ flow.user_code }}</span>
+                    <UButton icon="i-lucide-copy" color="neutral" variant="ghost" size="sm" square aria-label="Copy the code" @click="copy(flow.user_code || '')" />
+                  </div>
+                  <div class="flex flex-wrap gap-2">
+                    <UButton :to="flow.verification_uri" target="_blank" label="Open Twitch to approve" trailing-icon="i-lucide-external-link" size="sm" />
+                    <UButton label="Cancel" color="neutral" variant="ghost" size="sm" @click="cancel" />
+                  </div>
+                  <p class="flex items-center gap-1.5 text-muted">
+                    <UIcon name="i-lucide-loader-circle" class="size-4 flex-none animate-spin" />
+                    Waiting for your approval. The code works for {{ codeTimeLeft(flow.expires_in) }} more.
+                  </p>
+                </template>
+
+                <template v-else>
+                  <p v-if="fromConfig">
+                    <b>Log in</b> with the app set in
+                    <code class="rounded bg-elevated px-1 py-0.5 font-mono text-[0.85em]">{{ setup.config_path }}</code>
+                    (Client ID <code class="rounded bg-elevated px-1 py-0.5 font-mono text-[0.85em] break-all">{{ setup.client_id }}</code>).
+                  </p>
+                  <p v-else>
+                    <b>Paste its Client ID</b> and log in. Twitch then shows a code to approve.
+                  </p>
+                  <form class="flex flex-wrap gap-2" @submit.prevent="start">
+                    <UInput
+                      v-if="!fromConfig"
+                      v-model="clientId"
+                      placeholder="Client ID"
+                      icon="i-lucide-key-round"
+                      class="min-w-0 flex-1 basis-56"
+                      :ui="{ base: 'font-mono' }"
+                      autocapitalize="none"
+                      autocomplete="off"
+                      :spellcheck="false"
+                      aria-label="Client ID"
+                    />
+                    <UButton type="submit" icon="i-lucide-twitch" label="Log in with Twitch" :loading="starting" />
+                  </form>
+                  <p v-if="startError || flow.state === 'error'" class="text-xs text-error">
+                    {{ startError || flow.error }}
+                  </p>
+                  <p v-else-if="setup.login_error" class="text-xs text-muted">
+                    Last check: <MarkdownInline :parts="inline(setup.login_error)" />
+                  </p>
+                </template>
               </div>
             </li>
           </ol>

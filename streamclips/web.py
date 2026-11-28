@@ -95,6 +95,22 @@ class App:
                                 float(tw["helix_timeout_s"]))
         return self._helix
 
+    def login_flow(self):
+        """The Twitch login started from Today's Get started card (`twitch.SiteLogin`)."""
+        if getattr(self, "_login_flow", None) is None:
+            from .twitch import SiteLogin
+
+            self._login_flow = SiteLogin(self.cfg["paths"]["token_file"], self.cfg["twitch"]["scopes"],
+                                         on_login=self._logged_in)
+        return self._login_flow
+
+    def _logged_in(self, tok: dict) -> None:
+        """Runs in the login thread once the token is stored: Today shows step 1 done right away,
+        and clips-monitor confirms it on its next check."""
+        conn = self.conn()
+        db.meta_set(conn, "auth_state", {"ok": True, "t": time.time()})
+        db.event(conn, "auth_login", detail={"user": tok.get("user_login"), "from": "site"})
+
     def conn(self):
         c = getattr(self._local, "conn", None)
         if c is None:

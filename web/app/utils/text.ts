@@ -56,6 +56,14 @@ export function loginOf(id: string): string {
 }
 
 /** A readable message from a failed request. */
+/** How long a Twitch login code still works, from its seconds left. */
+export function codeTimeLeft(seconds: number | undefined): string {
+  const s = Math.max(0, Math.round(seconds ?? 0))
+  if (s < 60) return s > 0 ? 'under a minute' : 'no time'
+  const m = Math.round(s / 60)
+  return `${m} minute${m === 1 ? '' : 's'}`
+}
+
 export function errorText(e: unknown): string {
   const err = e as { data?: { message?: string, error?: string }, statusMessage?: string, message?: string }
   return err?.data?.message || err?.data?.error || err?.statusMessage || err?.message || 'Request failed'

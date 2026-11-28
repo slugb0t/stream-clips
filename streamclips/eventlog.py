@@ -328,7 +328,11 @@ def describe(kind: str, login: str, detail, cfg=None, name=None) -> dict:
         g, icon, tone, title, text = "system", "i-lucide-wifi-off", "warning", "Could not reach Twitch", _short_err(d).capitalize() + "."
     elif kind == "auth_error":
         g, icon, tone, title = "system", "i-lucide-key-round", "error", "Twitch login missing"
-        text = "Run clips auth login on the server." if "auth login" in str(d) else _short_err(d)
+        text = ("Log in with Twitch from Get started on Today, or run clips auth login on the server."
+                if "auth login" in str(d) else _short_err(d))
+    elif kind == "auth_login":
+        g, icon, tone, title = "system", "i-lucide-key-round", "success", "Logged in to Twitch"
+        text = f"As {dd.get('user') or 'your account'}, from the review site."
     elif kind == "run_start":
         g, icon, tone, title = "system", "i-lucide-flag", "info", "Pilot run started"
         text = f"{dd.get('run', '')}, {dd.get('days', '?')} days."
