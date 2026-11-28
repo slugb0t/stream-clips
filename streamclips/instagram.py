@@ -39,6 +39,14 @@ class InstagramError(RuntimeError):
     """A publishing step failed; the message is safe to show (secrets scrubbed)."""
 
 
+class ContainerStuck(InstagramError):
+    """This container will not take the video any more; a fresh container may."""
+
+
+# rupload's answer once a container has given up on an upload that failed while processing
+NOT_UPLOADABLE = "not in the status to upload"
+
+
 # -- credentials --------------------------------------------------------------------
 def load_token(icfg: dict) -> dict | None:
     try:
@@ -125,9 +133,11 @@ class Client:
 
     def upload(self, container: str, path: Path) -> None:
         """Send the video to the container. Instagram works on the file before it answers; when
-        that takes longer than about 30 s it answers ProcessingFailedError, but carries on, so
-        sending again to the same container finishes in seconds. A new container would start
-        over (and usually fail the same way)."""
+        that takes longer than about 30 s it answers ProcessingFailedError and keeps nothing
+        (the container stays IN_PROGRESS with 0 bytes, tested 2026-11-27), but sending again to the
+        same container then usually finishes in seconds. Sometimes the container refuses the
+        second send instead ("not in the status to upload a video"), or every send runs into the
+        same 30 s limit: then ContainerStuck, and publish_post starts a fresh container."""
         size = path.stat().st_size
         url = f"{self.c['rupload']}/{self.c['api_version']}/{container}"
         auth = {"Authorization": f"OAuth {self.token}"}
@@ -141,8 +151,13 @@ class Client:
                     b = self._call("POST", url, data=fh, headers={**auth, "offset": str(off), "file_size": str(size)},
                                    timeout=float(self.c["upload_timeout_s"]))
             except InstagramError as exc:
-                if "ProcessingFailedError" not in str(exc) or n == tries:
+                if "ProcessingFailedError" not in str(exc):
                     raise InstagramError(f"{exc} (upload try {n} of {tries})") from None
+                if NOT_UPLOADABLE in str(exc) or n == tries:
+                    if self._finished(container):  # it got there after all
+                        log.info("Instagram finished the upload by itself (try %d)", n)
+                        return
+                    raise ContainerStuck(f"{exc} (upload try {n} of {tries})") from None
                 log.warning("Instagram answered ProcessingFailedError after %.0f s (try %d of %d); sending again",
                             time.time() - t0, n, tries)
                 time.sleep(float(self.c.get("upload_retry_s") or 0))
@@ -151,6 +166,12 @@ class Client:
                 raise InstagramError(f"upload refused: {self._scrub(b.get('message', ''))}")
             log.info("uploaded %.1f MB to Instagram in %.1f s (try %d)", size / 1e6, time.time() - t0, n)
             return
+
+    def _finished(self, container: str) -> bool:
+        try:
+            return self.status(container)[0] == "FINISHED"
+        except InstagramError:
+            return False
 
     def _uploaded(self, url: str, auth: dict, size: int) -> int:
         """Bytes Instagram already holds for this container (0 when it cannot say)."""
@@ -307,8 +328,8 @@ def request_publish(conn, cid: str, by: str) -> tuple[bool, str]:
     return publish.request_publish(conn, cid, by, "instagram")
 
 
-def recover_interrupted(conn) -> None:
-    publish.recover_interrupted(conn, "instagram")
+def recover_interrupted(conn, cfg=None) -> None:
+    publish.recover_interrupted(conn, "instagram", cfg)
 
 
 def due(rows: list[dict], now: datetime, icfg: dict, last_auto: float) -> tuple[dict | None, str]:
@@ -341,8 +362,18 @@ def publish_post(conn, cfg, cid: str, by: str, client: Client | None = None, pre
         tmp.parent.mkdir(parents=True, exist_ok=True)
         prepare_fn(src, tmp, int(icfg["audio_kbps"]))
         fit(tmp, float(icfg.get("max_upload_mb") or 0), int(icfg["audio_kbps"]), int(icfg.get("max_video_kbps") or 10000))
-        container = client.create_reel(text, cover_offset_ms(clip_dir))
-        client.upload(container, tmp)
+        fresh = max(1, int(icfg.get("containers_per_try") or 1))
+        for k in range(1, fresh + 1):
+            container = client.create_reel(text, cover_offset_ms(clip_dir))
+            try:
+                client.upload(container, tmp)
+                break
+            except ContainerStuck as exc:
+                if k == fresh:
+                    raise InstagramError(f"{exc}; {fresh} containers tried") from None
+                log.warning("Instagram container %d of %d will not take the video (%s); starting a fresh one",
+                            k, fresh, str(exc)[:160])
+                time.sleep(float(icfg.get("upload_retry_s") or 0))
         deadline = time.time() + float(icfg["process_timeout_s"])
         while True:
             code, detail = client.status(container)

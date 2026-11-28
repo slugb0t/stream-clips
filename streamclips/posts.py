@@ -389,7 +389,7 @@ class PostService:
         db.event(self.conn, "service_start", detail="posts")
         self.conn.execute("UPDATE posts SET status='regen' WHERE status='drafting'")
         for key in publish.PLATFORMS:
-            publish.recover_interrupted(self.conn, key)
+            publish.recover_interrupted(self.conn, key, self.cfg)
         analytics.recover_reads(self.conn)
         ig_state: dict = {}
         fb_state: dict = {}

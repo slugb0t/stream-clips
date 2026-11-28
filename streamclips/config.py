@@ -364,15 +364,19 @@ DEFAULTS: dict[str, Any] = {
         "auto_publish": "off",
         "min_gap_min": 120,  # automatic posts at least this far apart (a backlog drains slowly)
         "max_overdue_h": 72,  # automatic publishing skips planned posts older than this
-        "max_attempts": 3,  # automatic tries per post before it waits for the owner
+        "max_attempts": 4,  # automatic tries per post before it waits for the owner (and tells them)
+        "retry_after_min": [10, 30, 60],  # pause after the 1st, 2nd, 3rd... failed try; the last repeats
         "share_to_feed": True,  # show the reel in the profile grid too, not only the Reels tab
         "audio_kbps": 128,  # Reels spec; the video stream is copied as is
         "max_upload_mb": 95,  # larger copies (older clips) are re-encoded
         "max_video_kbps": 10000,  # video bitrate cap for that re-encode
         # Instagram answers ProcessingFailedError when its work on the upload passes about 30 s;
-        # sending again to the same container then finishes
-        "upload_tries": 4,
+        # sending again to the same container then usually finishes. When the container refuses
+        # (or every send fails the same way), a fresh container gets the video, up to
+        # containers_per_try per try; then the post waits retry_after_min.
+        "upload_tries": 3,
         "upload_retry_s": 10,
+        "containers_per_try": 3,
         "api_version": "v27.0",
         "graph": "https://graph.facebook.com",
         "rupload": "https://rupload.facebook.com/ig-api-upload",
@@ -390,7 +394,8 @@ DEFAULTS: dict[str, Any] = {
         "auto_publish": "off",  # as instagram.auto_publish: "off", "approved" or "all"
         "min_gap_min": 120,
         "max_overdue_h": 72,
-        "max_attempts": 3,
+        "max_attempts": 4,
+        "retry_after_min": [10, 30, 60],
         "api_version": "v27.0",
         "graph": "https://graph.facebook.com",
         "rupload": "https://rupload.facebook.com/video-upload",
@@ -398,6 +403,18 @@ DEFAULTS: dict[str, Any] = {
         "process_timeout_s": 900,
         "request_timeout_s": 60,
         "upload_timeout_s": 900,
+    },
+    # Discord messages to the owner (notify.py) through a channel webhook, stored by
+    # `clips notify set` (0600; never printed). Nothing is sent until a webhook is stored.
+    "notify": {
+        "enabled": True,
+        # "failed": a post that will not go out by itself any more; "retry": each failed try that
+        # another follows; "published": each post that went out
+        "events": ["failed"],
+        "site_url": "",  # review site address for clip links, e.g. http://pve.example.ts.net:8090
+        "username": "clips",
+        "webhook_path": "/var/lib/clips/secrets/discord.json",
+        "timeout_s": 10,
     },
     "channels": [],
 }

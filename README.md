@@ -390,11 +390,20 @@ TikTok approves, and driving its website breaks its terms.
 - **Per post**: the clip is re-muxed (video copied, AAC audio at `instagram.audio_kbps`, index
   first, no edit list; re-encoded smaller when over `instagram.max_upload_mb`), a REELS container is created with the saved caption and hashtags and
   the chat peak as the cover frame, the file is uploaded (sent again to the same container
-  when Instagram answers `ProcessingFailedError`, up to `upload_tries`), processing is polled, then the
-  reel is published and its link stored with the post.
-- **Failures** are shown on the post and the Posts page; automatic tries stop after
-  `max_attempts`. A publish interrupted by a restart, or one that failed after Meta accepted
-  the video, is never retried by itself, since it may have gone out.
+  when Instagram answers `ProcessingFailedError`, up to `upload_tries`; when the container then
+  refuses the video, a fresh container gets it, up to `containers_per_try`), processing is polled,
+  then the reel is published and its link stored with the post.
+- **Failures** are shown on the post and the Posts page. A failed automatic post is tried again
+  after `retry_after_min` (10, 30, then 60 minutes), up to `max_attempts` tries in all. A publish
+  interrupted by a restart, or one that failed after Meta accepted the video, is never retried
+  by itself, since it may have gone out.
+- **Discord**: with a channel webhook stored, the owner gets a message when a post will not go
+  out by itself any more (tries used up, "Publish now" failed, or a restart cut it off), with
+  the reason and a link to the post. Create the webhook in the channel's settings
+  (Integrations, Webhooks, New Webhook, Copy Webhook URL), then run `clips notify set`
+  (input is hidden; stored in `notify.webhook_path`, 0600, never printed) and
+  `clips notify test`. `[notify] events` can add `"retry"` (each failed try another follows)
+  and `"published"` (each post that went out); `site_url` is the review site address for links.
 - **Limits**: Instagram allows a set number of API posts per 24 hours (checked before each
   post); captions up to 2,200 characters and 30 hashtags.
 
@@ -482,6 +491,7 @@ TikTok approves, and driving its website breaks its terms.
 | Draft a post now | `clips post-draft <candidate-id> [--note "funnier"]` (starts and stops the model) |
 | Post desk logs | `journalctl -u clips-posts -f`; model server output in `/var/log/clips/llm.log` |
 | Instagram | `clips ig login`, `clips ig status`, `clips ig publish <candidate-id> --dry-run` (checks everything, posts nothing), `clips ig publish <candidate-id>`, `clips ig logout` |
+| Discord messages | `clips notify set` (paste the channel webhook), `clips notify test`, `clips notify status`, `clips notify off` |
 | Facebook Reels | `clips fb status`, `clips fb publish <candidate-id> --dry-run` (checks everything, posts nothing), `clips fb publish <candidate-id>` (same login as Instagram) |
 | Find streamers | `clips scout --show` (suggestions now), `clips scout --clips` (also fetch the day's Twitch clips now); timer: `systemctl list-timers clips-scout.timer` |
 | Detector replay | `clips replay-detect /srv/clips-media/chat/<login>/<stream>.jsonl --set detect.trigger_ratio=2.5` |

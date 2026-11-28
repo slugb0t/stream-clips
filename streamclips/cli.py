@@ -110,6 +110,41 @@ def cmd_replay(cfg, args) -> int:
     return 0
 
 
+def _notify(cfg, args) -> int:
+    """`clips notify set|test|status|off`: Discord messages. The webhook is read without echo and never printed."""
+    import getpass
+
+    from . import notify
+
+    ncfg = cfg["notify"]
+    if args.notify_cmd == "set":
+        print("In Discord: channel settings > Integrations > Webhooks > New Webhook > Copy Webhook URL.")
+        try:
+            notify.save_webhook(ncfg, getpass.getpass("Webhook URL (input is hidden): "))
+        except ValueError as exc:
+            print(exc, file=sys.stderr)
+            return 1
+        print("Saved. Send a test with: clips notify test")
+        return 0
+    if args.notify_cmd == "off":
+        notify.remove_webhook(ncfg)
+        print("Discord webhook removed; no more messages.")
+        return 0
+    if args.notify_cmd == "test":
+        if not notify.load_webhook(ncfg):
+            print("No webhook stored: run `clips notify set` first.", file=sys.stderr)
+            return 1
+        ok = notify.send(cfg, "Test from the clips container: Discord messages work. "
+                              f"You will hear about: {', '.join(ncfg['events']) or 'nothing (notify.events is empty)'}.",
+                         force=True)
+        print("Sent." if ok else "Discord did not take the message (see the log line above).")
+        return 0 if ok else 1
+    print(f"Discord webhook: {'stored' if notify.load_webhook(ncfg) else 'not stored'}; "
+          f"messages {'on' if ncfg['enabled'] else 'off (notify.enabled = false)'}; "
+          f"events: {', '.join(ncfg['events']) or 'none'}; links: {ncfg['site_url'] or 'none (notify.site_url)'}.")
+    return 0
+
+
 def _ig(cfg, args) -> int:
     """`clips ig login|status|publish|logout`. Secrets are read without echo and never printed."""
     import getpass
@@ -288,6 +323,8 @@ def main(argv=None) -> int:
     sp.add_argument("candidate", nargs="?")
     sp.add_argument("--dry-run", action="store_true", help="publish: prepare and check everything, post nothing")
     sp.add_argument("--username", default="", help="login: pick the Page linked to this Instagram account")
+    sp = sub.add_parser("notify", help="Discord messages when a post fails: set, test, status, off")
+    sp.add_argument("notify_cmd", choices=("set", "test", "status", "off"))
     sp = sub.add_parser("fb", help="Facebook Reels publishing (same login as ig): status, publish")
     sp.add_argument("fb_cmd", choices=("status", "publish"))
     sp.add_argument("candidate", nargs="?")
@@ -334,6 +371,8 @@ def main(argv=None) -> int:
         return _ig(cfg, args)
     elif args.cmd == "fb":
         return _fb(cfg, args)
+    elif args.cmd == "notify":
+        return _notify(cfg, args)
     elif args.cmd == "init-db":
         conn = db.connect(cfg["paths"]["state_db"])
         db.init(conn)
