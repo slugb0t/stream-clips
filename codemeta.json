@@ -1,0 +1,47 @@
+{
+  "@context": "https://w3id.org/codemeta/3.0",
+  "type": "SoftwareSourceCode",
+  "name": "stream-clips",
+  "description": "Self-hosted Twitch clip finder. It records only the time streamers spend in chosen categories, finds chat activity spikes, and turns them into captioned portrait clips with local speech recognition and a local language model, for review on a private site and optional posting to Instagram and Facebook Reels.",
+  "author": [
+    {
+      "id": "https://github.com/slugb0t",
+      "type": "Person",
+      "givenName": "slugb0t"
+    }
+  ],
+  "license": "https://spdx.org/licenses/MIT",
+  "codeRepository": "https://github.com/slugb0t/stream-clips",
+  "issueTracker": "https://github.com/slugb0t/stream-clips/issues",
+  "applicationCategory": "Multimedia",
+  "developmentStatus": "wip",
+  "dateCreated": "2026-11-19",
+  "programmingLanguage": ["Python", "TypeScript", "Vue", "Shell"],
+  "runtimePlatform": ["Python 3.13", "Node.js 24"],
+  "operatingSystem": ["Linux"],
+  "softwareRequirements": [
+    "NVIDIA GPU with NVENC and CUDA 12",
+    "ffmpeg 7 with h264_nvenc and libass",
+    "SQLite 3",
+    "systemd",
+    "streamlink",
+    "faster-whisper",
+    "llama.cpp (post desk only)",
+    "Node.js 24 and pnpm (to build the review site)"
+  ],
+  "keywords": [
+    "twitch",
+    "twitch-clips",
+    "clip-generator",
+    "highlights",
+    "vertical-video",
+    "captions",
+    "speech-to-text",
+    "faster-whisper",
+    "ffmpeg",
+    "local-llm",
+    "self-hosted",
+    "instagram-reels",
+    "facebook-reels"
+  ]
+}
