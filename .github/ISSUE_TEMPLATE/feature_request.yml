@@ -1,0 +1,20 @@
+name: Feature request
+description: A new setting, a change to how clips are found or made, or a new place to post.
+labels: [enhancement]
+body:
+  - type: textarea
+    id: goal
+    attributes:
+      label: What you want to do
+      description: The goal, not only the solution. For example, "keep clips shorter for fast-paced games".
+    validations:
+      required: true
+  - type: textarea
+    id: idea
+    attributes:
+      label: How it could work
+      description: A setting, a command or a page on the review site, if you have one in mind.
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: What you tried instead
