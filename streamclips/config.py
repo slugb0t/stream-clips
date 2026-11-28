@@ -30,9 +30,11 @@ DEFAULTS: dict[str, Any] = {
     "twitch": {
         "client_id": "",
         "scopes": ["user:read:chat"],
-        "category_name": "Grand Theft Auto VI",
+        # The default category for every streamer, exactly as Twitch names it; more per streamer on
+        # the Streamers page.
+        "category_name": "Just Chatting",
         # Names resolved for exclusion reporting only; never eligible.
-        "excluded_category_names": ["Grand Theft Auto V"],
+        "excluded_category_names": [],
         "poll_interval_s": 20,
         # A channel's metadata older than this is "stale": no new eligibility.
         "metadata_max_age_s": 75,
@@ -228,7 +230,7 @@ DEFAULTS: dict[str, Any] = {
     },
     "scout": {  # streamer suggestions from Twitch (scout.py, Find streamers page); changes nothing by itself
         "enabled": True,
-        "categories": [],  # Twitch category ids to scout; empty: the default category (GTA VI)
+        "categories": [],  # Twitch category ids to scout; empty: the default category (twitch.category_name)
         "languages": ["en"],  # stream languages suggested (captions are English)
         "sample_every_min": 10,  # clips-scout.timer runs every 10 minutes
         "top_n": 300,  # most watched live streams written down per sample
@@ -329,12 +331,13 @@ DEFAULTS: dict[str, Any] = {
         "options": 3,  # caption options drafted per clip
         "use_thumbnail": True,  # show the model the clip's still frame (needs llm.mmproj)
         "max_caption_chars": 90,
-        "fixed_tags": ["#GTA6"],  # always first; then the channel tag, then up to extra_tags from the pool
+        # Always first for the default category (empty: its own hashtag, e.g. #JustChatting); then the
+        # channel tag, then up to extra_tags from the pool.
+        "fixed_tags": [],
         "channel_tags": {},  # login -> tag; default is #<login> without trailing underscores
         "extra_tags": 2,
         "max_tags": 4,
-        "hashtag_pool": ["#gtavi", "#gta6clips", "#twitchclips", "#gamingclips", "#gaming", "#funnymoments",
-                         "#streamer", "#gtaroleplay", "#fails", "#clips"],
+        "hashtag_pool": ["#twitchclips", "#gamingclips", "#gaming", "#funnymoments", "#streamer", "#fails", "#clips"],
         # The pool for clips in other categories than the default one (watch.game_for); the
         # category's own hashtag comes first instead of fixed_tags.
         "other_hashtag_pool": ["#twitchclips", "#gamingclips", "#gaming", "#funnymoments", "#streamer", "#fails",

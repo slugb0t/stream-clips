@@ -2,7 +2,7 @@
 
 Rules:
 - Eligible only when the live stream's category ID is one of the streamer's categories
-  (watch.py; GTA VI for everyone unless changed on the Streamers page).
+  (watch.py; the default category, twitch.category_name, unless changed on the Streamers page).
 - An interval is verified from the first to the last observation that saw one category.
   Edges produced by a category change (also from one watched category to another) are
   trimmed by a margin, because the content switch and the metadata switch do not happen

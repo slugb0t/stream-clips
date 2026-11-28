@@ -96,7 +96,7 @@ function postingLine(state: string, at: number | null, auto: boolean) {
               <UTextarea v-model="form.caption" autoresize :rows="2" :maxrows="6" class="w-full" />
             </UFormField>
             <UFormField label="Hashtags" :hint="`at most ${p.limits.max_tags}`">
-              <UInputTags v-model="form.hashtags" placeholder="#gta6" :max-length="40" class="w-full" />
+              <UInputTags v-model="form.hashtags" placeholder="#hashtag" :max-length="40" class="w-full" />
             </UFormField>
             <div class="relative rounded-lg border border-default bg-elevated/50 p-3 pr-12 whitespace-pre-wrap">
               {{ preview }}

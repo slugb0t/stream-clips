@@ -299,13 +299,13 @@ def live_frames(conn, login: str, stream_id: str, work: Path, n: int, spacing: i
 
 
 def what_of(game: dict | None) -> str:
-    """The stream's category for the prompt: "the game GTA VI" (the default), "the category Just Chatting"."""
+    """The stream's category for the prompt: "the game Minecraft", "the category Just Chatting"."""
     if not game:
-        return "the game GTA VI"
+        return "a game"
     return f"the game {game['short']}" if game["game"] else f"the category {game['name']}"
 
 
-def ask(llm, jpg: Path, what: str = "the game GTA VI") -> dict:
+def ask(llm, jpg: Path, what: str = "a game") -> dict:
     url = "data:image/jpeg;base64," + base64.b64encode(jpg.read_bytes()).decode()
     out = llm.chat_json(SYSTEM, USER.replace("{what}", what), SCHEMA, [url], temperature=0.1, max_tokens=200)
     kind = out.get("kind") if out.get("kind") in KINDS else None

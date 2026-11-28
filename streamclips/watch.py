@@ -5,7 +5,7 @@ that (monitor, chat, recorders, status). [[channels]] in the config only seeds i
 after that the review site's Streamers page adds and removes streamers.
 
   add       checks the account on Twitch (it must exist), saves its Twitch id right away and the
-            categories it is recorded in (at least one; the default category, GTA VI, if none)
+            categories it is recorded in (at least one; the default category, twitch.category_name, if none)
   remove    stops watching at once (chat, recorder and slots follow within one poll); the monitor
             then deletes their content (finish_removals) once nothing of theirs records or renders.
             Database rows stay with status 'removed' for pilot history, as with `clips remove-streamer`.
@@ -67,7 +67,7 @@ def clean_tag(tag: str) -> str:
 
 
 def activity(name: str, short: str) -> str:
-    """How the caption prompt describes the stream: "playing GTA VI", "streaming in Just Chatting"."""
+    """How the caption prompt describes the stream: "playing Minecraft", "streaming in Just Chatting"."""
     return f"streaming in {short}" if name in NON_GAMES else f"playing {short}"
 
 
@@ -85,7 +85,7 @@ def stamp(cfg) -> None:
 
 # -- categories -------------------------------------------------------------------------------
 def default_category(conn) -> dict | None:
-    """The config's twitch.category_name as resolved by the monitor (GTA VI): {"id", "name"}."""
+    """The config's twitch.category_name as resolved by the monitor: {"id", "name"}."""
     cat = db.meta_get(conn, "category") or {}
     return {"id": cat["id"], "name": cat["name"]} if cat.get("id") else None
 
@@ -145,8 +145,8 @@ def game_for(conn, cfg, game_id: str | None) -> dict:
     pc = cfg["posts"]
     if row and row["tag"]:
         tags = [row["tag"]]
-    elif is_default:
-        tags = list(pc.get("fixed_tags", []))
+    elif is_default and pc.get("fixed_tags"):
+        tags = list(pc["fixed_tags"])
     else:
         tags = [t for t in [default_tag(name)] if t]
     pool = pc["hashtag_pool"] if is_default else pc.get("other_hashtag_pool", pc["hashtag_pool"])
@@ -297,7 +297,7 @@ def seed(conn, cfg) -> bool:
 
 
 def seed_categories(conn, cfg) -> int:
-    """Give every watched streamer without categories the default one (GTA VI). Runs once the
+    """Give every watched streamer without categories the default one (twitch.category_name). Runs once the
     monitor has resolved it; returns how many streamers got it."""
     d = default_category(conn)
     if not d:

@@ -1,5 +1,5 @@
 [Unit]
-Description=Clips monitor: Twitch metadata, GTA VI eligibility, recording slots, token refresh
+Description=Clips monitor: Twitch metadata, category eligibility, recording slots, token refresh
 After=network-online.target
 Wants=network-online.target
 

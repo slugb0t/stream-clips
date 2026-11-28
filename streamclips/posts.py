@@ -26,7 +26,7 @@ from pathlib import Path
 from zoneinfo import ZoneInfo
 
 from . import analytics, autopost, caption_text, db, layout, topclips, watch
-from .config import Config
+from .config import DEFAULTS, Config
 from .llm import LLMRequestFailed, LLMServerCrashed, LLMUnavailable, LocalLLM
 
 log = logging.getLogger("clips.posts")
@@ -225,11 +225,14 @@ def next_slot(day_rows: list[dict], slots: list[str], now_local: datetime) -> tu
 
 
 # -- prompt -----------------------------------------------------------------------
-def default_game(pcfg: dict) -> dict:
+def default_game(pcfg: dict, name: str = "") -> dict:
     """The default category as the prompt uses it, for callers without a database (watch.game_for
-    gives the same for a clip of the default category)."""
-    return {"short": "GTA VI", "name": "Grand Theft Auto VI", "activity": "playing GTA VI", "game": True,
-            "pool": list(pcfg["hashtag_pool"]), "tags": list(pcfg["fixed_tags"])}
+    gives the same for a clip of the default category). name: twitch.category_name."""
+    name = name or DEFAULTS["twitch"]["category_name"]
+    short = watch.KNOWN.get(name, (name,))[0]
+    tags = list(pcfg.get("fixed_tags") or []) or [t for t in [watch.default_tag(name)] if t]
+    return {"short": short, "name": name, "activity": watch.activity(name, short), "game": name not in watch.NON_GAMES,
+            "pool": list(pcfg["hashtag_pool"]), "tags": tags}
 
 
 def build_user_prompt(clip: dict, pcfg: dict, notes: list[str], edits: list[tuple[str, str]], clip_note: str = "",
