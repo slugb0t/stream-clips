@@ -16,8 +16,8 @@ import urllib.parse
 from datetime import datetime
 from pathlib import Path
 
-from . import (analytics, autopost, control, db, editor, eligibility, eventlog, instagram, layout, postdesk, posts, profiles, publish,
-               scout, streamerdesk, taste, topclips, watch)
+from . import (analytics, autopost, control, db, editor, eligibility, eventlog, instagram, layout, notify, postdesk, posts,
+               profiles, publish, scout, streamerdesk, taste, topclips, watch)
 
 log = logging.getLogger("clips.api")
 
@@ -466,8 +466,14 @@ def config_groups(cfg) -> list[dict]:
         publishing.append(row(publish.LABELS[k], ("connected" if publish.ready(cfg, k) else "not connected")
                               + ", automatic: " + AUTO_LABEL.get(pk.get("auto_publish", "off"), pk.get("auto_publish", "off")),
                               f"{k}.auto_publish"))
+    ic, nc = cfg["instagram"], cfg["notify"]
+    waits = ", ".join(f"{float(x):g}" for x in ic["retry_after_min"])
     publishing += [row("Automatic posts apart", f"at least {_gap_min(cfg)} min", "<platform>.min_gap_min"),
-                   row("Skip planned posts older than", _hours(cfg["instagram"]["max_overdue_h"]), "<platform>.max_overdue_h")]
+                   row("Skip planned posts older than", _hours(ic["max_overdue_h"]), "<platform>.max_overdue_h"),
+                   row("Tries per post", f"{ic['max_attempts']}, waiting {waits} min between them; Instagram also tries "
+                       f"{ic['containers_per_try']} fresh uploads per try", "<platform>.max_attempts, retry_after_min"),
+                   row("Discord messages", (", ".join(nc["events"]) if notify.ready(cfg) else
+                                            "not set up (clips notify set)"), "notify.events")]
     return [
         {"title": "Posting plan", "icon": "i-lucide-calendar-clock", "rows": [
             row("Usual posting times", ", ".join(pc["slots"]), "posts.slots"),
