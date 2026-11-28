@@ -50,7 +50,7 @@ export function age(seconds: number | null | undefined): string {
   return `${Math.round(seconds / 3600)} h ago`
 }
 
-/** The streamer of a clip id ("kaicenat-321494531040-1795211073300" is kaicenat's): Twitch logins have no dashes. */
+/** The streamer of a clip id ("example_streamer-321494531040-1795211073300" is example_streamer's): Twitch logins have no dashes. */
 export function loginOf(id: string): string {
   return id.split('-')[0] ?? id
 }

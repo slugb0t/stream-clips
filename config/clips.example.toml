@@ -43,26 +43,13 @@ censor = true                 # captions show profanity as first letter + asteri
 # Captions keep only the streamer's speech: on | shadow (log decisions, keep every word) | off
 mode = "on"
 
-# Per-channel layout overrides, set after checking real frames, e.g.
-# [render.channels.kaicenat]
+# Per-streamer layout overrides (optional). The webcam box is measured by itself from the live
+# recording (see [layout] below); set one here only when the measurement gets it wrong, e.g.
+# [render.channels.example_streamer]   # the streamer's Twitch login, lower case
 # layout = "gameplay_facecam"
-# facecam = [0.0, 0.0, 0.25, 0.3]   # x, y, w, h as fractions of the source frame
-
-# ishowspeed: facecam box measured on a 1920x1080 frame on 2026-11-19 (x 0-388, y 460-702)
-[render.channels.ishowspeed]
-layout = "gameplay_facecam"
-facecam = [0.003, 0.430, 0.198, 0.216]
-
-# ohnepixel: green-screen cutout bottom-left, no box (measured 2026-11-19); gameplay crop shifted right
-[render.channels.ohnepixel]
-layout = "gameplay_facecam"
-facecam = [0.06, 0.62, 0.30, 0.38]
-game_center_x = 0.62
-
-# kaicenat: facecam box on the left, x 0-390, y 432-650 on 1920x1080, chat overlay below (measured 2026-11-19)
-[render.channels.kaicenat]
-layout = "gameplay_facecam"
-facecam = [0.003, 0.405, 0.197, 0.193]
+# facecam = [0.003, 0.43, 0.2, 0.22]   # x, y, w, h as fractions of the source frame
+# game_center_x = 0.62                 # move the gameplay crop sideways (0.5 = centre)
+# caption_style = "classic"
 
 [budget]
 heavy_concurrency = 1
@@ -110,7 +97,7 @@ port = 8090
 # autopick_at = "18:00"
 # hashtag_pool = ["#gtavi", "#gta6clips", "#twitchclips", "#gamingclips", "#gaming", "#funnymoments"]  # default category
 # other_hashtag_pool = ["#twitchclips", "#gamingclips", "#gaming", "#funnymoments"]  # every other category
-# channel_tags = { kaicenat = "#KaiCenat" }
+# channel_tags = { example_streamer = "#ExampleStreamer" }
 
 [cleanup]
 # unreviewed_after_h = 72  # delete never-approved clips' videos after this
@@ -177,37 +164,12 @@ port = 8090
 # daily_at = "07:30"
 # min_hours = 3  # hours seen before a streamer gets the full score
 
-# The first watch list, in priority order: imported into the database on the first start only.
-# After that, add and remove streamers (and pick their categories) on the review site's
-# Streamers page. Only verified intervals in a streamer's categories (category_name above to
-# start) are recorded, and at most capture.max_recordings at once.
-[[channels]]
-login = "ishowspeed"
-display = "ishowspeed"
-[[channels]]
-login = "caseoh_"
-display = "caseoh_"
-[[channels]]
-login = "kaicenat"
-display = "KaiCenat"
-[[channels]]
-login = "quackity"
-display = "Quackity"
-[[channels]]
-login = "ohnepixel"
-display = "ohnePixel"
-[[channels]]
-login = "jynxzi"
-display = "Jynxzi"
-[[channels]]
-login = "ludwig"
-display = "Ludwig"
-[[channels]]
-login = "xqc"
-display = "xQc"
-[[channels]]
-login = "stableronaldo"
-display = "stableronaldo"
-[[channels]]
-login = "muvaellaivy"
-display = "MuvaEllaIvy"
+# Which streamers to watch: add them on the review site's Streamers page (it checks each
+# account on Twitch and lets you pick its categories), or let Find streamers suggest some.
+# The watch list lives in the database. Optionally, list a first watch list here in priority
+# order: it is imported once, on the first start, and ignored after that.
+# Only verified intervals in a streamer's categories (category_name above to start) are
+# recorded, and at most capture.max_recordings at once.
+# [[channels]]
+# login = "example_streamer"   # Twitch login, as in twitch.tv/<login>
+# display = "ExampleStreamer"

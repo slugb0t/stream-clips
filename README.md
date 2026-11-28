@@ -447,15 +447,18 @@ TikTok approves, and driving its website breaks its terms.
    type **Public** (the form requires an HTTPS redirect URL such as `https://localhost`;
    the device code flow does not use it). Copy the Client ID.
 5. **Config**: copy `config/clips.example.toml` to `/etc/clips/clips.toml` (0640
-   root:clips) and set `twitch.client_id`, the channel list, `run.timezone` and
-   `web.bind`.
+   root:clips) and set `twitch.client_id`, the category (`twitch.category_name`),
+   `run.timezone` and `web.bind`.
 6. **Review-site password**:
    `openssl rand -base64 18 > /etc/clips/secrets/web_password && chown root:clips /etc/clips/secrets/web_password && chmod 0640 /etc/clips/secrets/web_password`
 7. **Install a release**: on Proxmox, copy `deploy/deploy.env.example` to
    `deploy/deploy.env`, fill it in and run `deploy/deploy.sh`. Elsewhere, copy the tree
    to `/opt/clips/releases/<rev>` and run `deploy/install.sh <rev>` as root.
 8. **Twitch login**: `clips auth login`, then approve the code shown in a browser.
-9. **Start a measured run** when the services look healthy: `clips run start --days 7`.
+9. **Pick streamers**: open the review site's **Streamers** page and **Add** the Twitch
+   streamers to watch, with their categories. More > **Find streamers** suggests some after
+   a day of sampling. (Or list a first watch list under `[[channels]]` before the first start.)
+10. **Start a measured run** when the services look healthy: `clips run start --days 7`.
 
 ## Security notes
 
