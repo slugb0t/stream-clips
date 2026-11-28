@@ -391,7 +391,7 @@ class Handler(BaseHTTPRequestHandler):
             # Decide where to go first: the next clip in the remembered list, as it was before this change.
             lq, _ = self._filters("pf", {}, postdesk.FILTER_KEYS)
             nxt = postdesk.next_after(conn, lq, cid) if action in postdesk.MOVE_ON else None
-            ok, msg = postdesk.handle_action(self.app, cid, form, "dorian")
+            ok, msg = postdesk.handle_action(self.app, cid, form, api.SOURCE)
             if not ok:
                 return self._send(400, page("Error", f"<p>{html.escape(msg)}</p><p><a href='/p/{urllib.parse.quote(cid)}'>Back</a></p>"))
             if back.startswith("/") and not back.startswith("//"):
@@ -402,10 +402,10 @@ class Handler(BaseHTTPRequestHandler):
             return self._redirect(f"/p/{urllib.parse.quote(cid)}")
         if path == "/queue/done":
             for cid in form.get("cid", [])[:100]:
-                postdesk.handle_action(self.app, cid, {"action": ["done"]}, "dorian")
+                postdesk.handle_action(self.app, cid, {"action": ["done"]}, api.SOURCE)
             return self._redirect("/queue")
         if path == "/streamers":
-            ok, msg = streamerdesk.handle(self.app, form, "dorian")
+            ok, msg = streamerdesk.handle(self.app, form, api.SOURCE)
             return self._redirect("/streamers?" + urllib.parse.urlencode({"msg": msg if ok else f"Not done: {msg}"}))
         if path.startswith("/c/") and path.endswith("/review"):
             cid = path[3:-len("/review")]

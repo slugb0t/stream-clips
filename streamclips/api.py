@@ -21,7 +21,7 @@ from . import (analytics, autopost, control, db, editor, eligibility, eventlog, 
 
 log = logging.getLogger("clips.api")
 
-SOURCE = "dorian"  # who acts through the app: the owner, as the classic forms record it
+SOURCE = "owner"  # who acts through the app, as the classic forms record it
 LIST_KEYS = postdesk.FILTER_KEYS  # status, channel, sort
 REVIEW_STATUSES = ["ready", "queued", "processing", "deferred", "media_ready", "detected", "excluded", "failed"]
 _jl, _q = postdesk._jl, postdesk._q

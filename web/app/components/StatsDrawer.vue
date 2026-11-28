@@ -128,7 +128,7 @@ async function pick(ev: Event) {
     uploading.value++
     try {
       const image = await toJpeg(f)
-      await $fetch(`/api/posts/${encodeURIComponent(props.clipId)}/stats/read`, { method: 'POST', body: { image, source: 'dorian' } })
+      await $fetch(`/api/posts/${encodeURIComponent(props.clipId)}/stats/read`, { method: 'POST', body: { image, source: 'owner' } })
     } catch (e) {
       uploadError.value = errorText(e)
     } finally {
