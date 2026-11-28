@@ -20,8 +20,8 @@ DEFINITIONS = {
                              "time from the last clip second reaching the recorder to the finished clip",
     "eligible_s": "verified spans in the streamer's categories (first..last observation in one category, edge "
                   "margins applied) inside the period",
-    "live_gta6_category_s": "live time in one of the streamer's categories (GTA VI for everyone until categories "
-                            "per streamer, 2026-11-21; the key keeps its name so reports compare)",
+    "live_category_s": "live time in one of the streamer's categories (live_gta6_category_s in reports made "
+                       "before 2026-11-28)",
     "observed_live_s": "time between consecutive successful polls (<= 2.5x poll interval apart) where the channel was live",
     "recorded_media_s": "duration of recorded HLS segments (PDT based) inside the period",
     "accepted": "reviews with verdict accept (latest review per candidate, given on the Review page or, from "
@@ -51,7 +51,7 @@ def availability(conn, cfg: Config, t0: float, t1: float, cat_id: str | None) ->
     out: dict[str, dict] = {}
     logins = [r["login"] for r in conn.execute("SELECT login FROM channels WHERE enabled=1 ORDER BY cfg_order")]
     for login in logins:
-        d = {"observed_live_s": 0.0, "live_gta6_category_s": 0.0, "live_other_category_s": 0.0, "poll_failures": 0,
+        d = {"observed_live_s": 0.0, "live_category_s": 0.0, "live_other_category_s": 0.0, "poll_failures": 0,
              "eligible_s": 0.0, "recording_s": 0.0, "recorded_media_s": 0.0, "recorded_eligible_media_s": 0.0,
              "media_gaps": {}, "chat_gaps_s": 0.0, "chat_gaps": 0, "failed_starts": 0, "record_errors": 0,
              "playlist_reresolves": 0, "capacity_waits": 0, "streams": set()}
@@ -64,7 +64,7 @@ def availability(conn, cfg: Config, t0: float, t1: float, cat_id: str | None) ->
                 dt = _overlap(prev["t"], o["t"], t0, t1)
                 d["observed_live_s"] += dt
                 if prev["game_id"] and prev["game_id"] in (cats.get(login) or {cat_id}):
-                    d["live_gta6_category_s"] += dt
+                    d["live_category_s"] += dt
                 else:
                     d["live_other_category_s"] += dt
                 if prev["stream_id"]:
@@ -289,7 +289,7 @@ def to_markdown(rep: dict, tz: ZoneInfo) -> str:
           "|---|---|---|---|---|---|---|---|---|---|"]
     for login, d in rep["availability"].items():
         gaps = ", ".join(f"{k} {v['count']}x/{v['seconds']:.0f}s" for k, v in d["media_gaps"].items()) or "-"
-        L.append(f"| {login} | {h(d['observed_live_s'])} | {h(d['live_gta6_category_s'])} | {h(d['eligible_s'])} | "
+        L.append(f"| {login} | {h(d['observed_live_s'])} | {h(d['live_category_s'])} | {h(d['eligible_s'])} | "
                  f"{h(d['recorded_eligible_media_s'])} | {h(d['eligible_not_recorded_s'])} | {gaps} | "
                  f"{d['chat_gaps']}x/{d['chat_gaps_s']:.0f}s | {d['failed_starts']} | {d['record_errors']} |")
     g = rep["candidates"]["global"]

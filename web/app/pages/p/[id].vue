@@ -264,7 +264,7 @@ const statusColor = computed(() => {
                 <UTextarea v-model="caption" autoresize :rows="2" :maxrows="8" class="w-full" />
               </UFormField>
               <UFormField label="Hashtags" :hint="`at most ${post.limits.max_tags}`">
-                <UInputTags v-model="hashtags" placeholder="#gta6" :max-length="40" class="w-full" />
+                <UInputTags v-model="hashtags" placeholder="#hashtag" :max-length="40" class="w-full" />
               </UFormField>
               <UFormField label="Post text">
                 <div class="relative rounded-lg border border-default bg-elevated/50 p-3 pr-12 text-sm whitespace-pre-wrap">

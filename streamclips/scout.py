@@ -3,7 +3,7 @@ and is live when a recorder is free (the Find streamers page). It only suggests;
 streamer is still the owner's choice on that page.
 
 The scouted categories live in the database (scout_categories), chosen on the Find streamers
-page; the first time they are seeded from scout.categories, or the default category (GTA VI).
+page; the first time they are seeded from scout.categories, or the default category (twitch.category_name).
 Each one is sampled and scored on its own, so a big category (Just Chatting) does not crowd out
 a small one, and each has its own tab on the page.
 

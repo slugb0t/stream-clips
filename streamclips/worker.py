@@ -89,7 +89,7 @@ class Worker:
                     (cand["login"], cand["stream_id"])).fetchone()
                 if open_iv and age < 180 and cand["media_onset"] >= open_iv["first_obs"]:
                     continue  # metadata has not caught up with this moment yet
-                self._set(cand["id"], status="excluded", status_reason="onset_outside_verified_gta6_interval")
+                self._set(cand["id"], status="excluded", status_reason="onset_outside_verified_category_interval")
                 continue
             span = eligibility.verified_span(interval, self.margin)
             need_end = min(cand["src_end"] + c["snippet_pad_after_s"], span[1])
@@ -379,7 +379,7 @@ class Worker:
         disp = self.conn.execute("SELECT COALESCE(resolved_name, display, login) FROM channels WHERE login=?",
                                  (cand["login"],)).fetchone()[0]
         game = watch.game_for(self.conn, self.cfg, cand["game_id"])
-        tags = " ".join(dict.fromkeys([*game["tags"], *(["#GTAVI"] if game["default"] else [])]))
+        tags = " ".join(dict.fromkeys(game["tags"]))
         (cdir / f"{prefix}post.txt").write_text(
             f"{disp} | {game['short']}\n\nClip from twitch.tv/{cand['login']} ({day}).\n"
             f"{tags} #{cand['login']}\n\n"

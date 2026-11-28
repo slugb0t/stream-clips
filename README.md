@@ -1,8 +1,8 @@
 # stream-clips
 
 Self-hosted pipeline that watches a list of Twitch channels, records only the time they
-spend in their verified categories (**Grand Theft Auto VI** by default, more per streamer
-on the Streamers page), detects chat
+spend in their verified categories (one default category, `twitch.category_name`,
+and more per streamer on the Streamers page), detects chat
 activity spikes per channel and turns them into captioned 1080x1920 portrait clips for
 manual review. A post desk drafts captions and hashtags for each clip with a local
 language model and keeps a daily posting plan. Everything runs locally: no paid APIs,
@@ -132,7 +132,7 @@ off by default.
   options, up to `posts.extra_tags` hashtags from `posts.hashtag_pool`, and a 1 to 10 rating
   of how likely a stranger keeps watching. Captions are masked with the same profanity rules
   as the video, links, tags and mentions are removed, and long dashes become commas.
-- **Hashtags**: `posts.fixed_tags` (`#GTA6`), then the streamer (`#<login>`, or
+- **Hashtags**: `posts.fixed_tags` (empty: the category's own, such as `#JustChatting`), then the streamer (`#<login>`, or
   `posts.channel_tags`), then the model's picks, at most `posts.max_tags`. The credit line
   (`posts.credit`) names the channel.
 - **Score**: 65% model rating, 35% chat spike (`2.5 * log2(ratio)`, capped at 10), plus 1.5

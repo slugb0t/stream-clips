@@ -27,6 +27,7 @@ All notable changes to this project are listed here. The format follows [Keep a 
 
 - Actions taken on the review site are recorded as `owner`.
 - The example config starts with no streamers: pick them on the review site's Streamers page, or list a first watch list under `[[channels]]`.
+- Nothing assumes Grand Theft Auto VI any more: the default category is `twitch.category_name` (Just Chatting when unset), and hashtags and prompts follow it. The report column `live_gta6_category_s` is now `live_category_s`.
 
 ### Fixed
 
