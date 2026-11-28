@@ -454,7 +454,9 @@ TikTok approves, and driving its website breaks its terms.
 7. **Install a release**: on Proxmox, copy `deploy/deploy.env.example` to
    `deploy/deploy.env`, fill it in and run `deploy/deploy.sh`. Elsewhere, copy the tree
    to `/opt/clips/releases/<rev>` and run `deploy/install.sh <rev>` as root.
-8. **Twitch login**: `clips auth login`, then approve the code shown in a browser.
+8. **Twitch login**: `clips auth login`, then approve the code shown in a browser. Until
+   this and step 9 are done, the review site's Today page lists them under **Get started**
+   and ticks each one off.
 9. **Pick streamers**: open the review site's **Streamers** page and **Add** the Twitch
    streamers to watch, with their categories. More > **Find streamers** suggests some after
    a day of sampling. (Or list a first watch list under `[[channels]]` before the first start.)

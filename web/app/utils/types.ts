@@ -209,6 +209,16 @@ export interface Warning { kind: string, title: string, text: string, clip?: str
 export interface Disk { raw_gb: number, raw_quota_gb: number, media_used_gb: number }
 export interface Run { run_id: string, started_at: number, planned_end: number, ended_at: number | null, day: number }
 
+/** First steps of a new install: the owner's own Twitch app and login, then the first streamers. */
+export interface Setup {
+  app: boolean
+  login: boolean
+  login_error: string | null
+  streamers: number
+  config_path: string
+  done: boolean
+}
+
 export interface Today {
   day: string
   now: number
@@ -226,6 +236,7 @@ export interface Today {
   run: Run | null
   run_days: number
   stats_due: number
+  setup: Setup
 }
 
 export interface QueueItem {
@@ -352,6 +363,7 @@ export interface Streamers {
   max_streamers: number
   default_category: Category | null
   categories: CategoryInUse[]
+  setup: Setup
   slots: number
   used: number
   poll_s: number

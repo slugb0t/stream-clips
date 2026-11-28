@@ -14,6 +14,15 @@ const planPct = computed(() => (data.value ? (100 * data.value.plan.count) / Mat
 const services = computed(() => Object.entries(data.value?.health.services ?? {}))
 const allHealthy = computed(() => services.value.every(([, ok]) => ok) && !!data.value?.health.twitch_auth)
 const diskPct = computed(() => (data.value ? (100 * data.value.disk.raw_gb) / Math.max(1, data.value.disk.raw_quota_gb) : 0))
+
+// While a new install is being set up, look again every 15 seconds so a finished step (the Twitch
+// login, which the recorder notices within a poll) shows without reloading.
+let timer: ReturnType<typeof setInterval> | undefined
+watch(() => data.value?.setup.done, (done) => {
+  clearInterval(timer)
+  timer = done === false ? setInterval(() => refresh(), 15000) : undefined
+}, { immediate: true })
+onBeforeUnmount(() => clearInterval(timer))
 </script>
 
 <template>
@@ -26,6 +35,8 @@ const diskPct = computed(() => (data.value ? (100 * data.value.disk.raw_gb) / Ma
     <PageBody>
       <LoadError v-if="error" :message="error.message" @retry="refresh()" />
       <template v-else-if="data">
+        <GetStarted v-if="!data.setup.done" :setup="data.setup" />
+
         <div v-if="data.warnings.length" class="space-y-2">
           <UAlert
             v-for="w in data.warnings"

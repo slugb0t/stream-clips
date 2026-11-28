@@ -13,6 +13,15 @@ const { data, error, refresh, status } = await useFetch<Streamers>('/api/streame
 const busy = ref<string | null>(null)
 const adding = ref(false)
 
+// Today's "Get started" sends people here with ?add=1 to open the add sheet straight away.
+const route = useRoute()
+const router = useRouter()
+onMounted(() => {
+  if (route.query.add === undefined) return
+  adding.value = true
+  router.replace({ query: { ...route.query, add: undefined } })
+})
+
 // While a removal finishes (the monitor deletes their files within a poll or two), look again.
 let timer: ReturnType<typeof setInterval> | undefined
 watch(() => data.value?.removing.length ?? 0, (n) => {
@@ -160,7 +169,34 @@ function tone(s: Streamer) {
     <PageBody>
       <LoadError v-if="error" :message="error.message" @retry="refresh()" />
       <template v-else-if="data">
-        <p class="text-sm text-muted">
+        <div v-if="!data.streamers.length && !data.removing.length" class="rounded-xl border border-dashed border-default p-6 text-center">
+          <UIcon :name="data.setup.login ? 'i-lucide-radio-tower' : 'i-lucide-key-round'" class="mx-auto size-8 text-muted" />
+          <template v-if="data.setup.login">
+            <p class="mt-2 font-display font-bold">
+              No streamers yet
+            </p>
+            <p class="mx-auto mt-1 max-w-md text-sm text-muted">
+              Add the Twitch streamers you want clipped. Each one is recorded when live in one of the categories you pick
+              for them. Or let Find streamers suggest some.
+            </p>
+            <div class="mt-4 flex flex-wrap justify-center gap-2">
+              <UButton icon="i-lucide-plus" label="Add a streamer" @click="adding = true" />
+              <UButton icon="i-lucide-telescope" label="Find streamers" color="neutral" variant="outline" to="/scout" />
+            </div>
+          </template>
+          <template v-else>
+            <p class="mt-2 font-display font-bold">
+              Log in to Twitch first
+            </p>
+            <p class="mx-auto mt-1 max-w-md text-sm text-muted">
+              Adding a streamer checks their account on Twitch, which needs your own Twitch app and its login.
+              Today shows the steps.
+            </p>
+            <UButton to="/" icon="i-lucide-list-checks" label="Show the steps" class="mt-4" />
+          </template>
+        </div>
+
+        <p v-else class="text-sm text-muted">
           {{ data.streamers.length }} streamers watched, {{ data.slots }} recording slots. A streamer is recorded when live in one of
           their categories and a slot is free; <b>Auto</b>, <b>Priority</b> or <b>Off</b> on each card decides who gets one first.
           "Record instead" and "Stop for this stream" last until that stream ends. Changes apply within about {{ data.poll_s }} seconds.

@@ -13,6 +13,7 @@ All notable changes to this project are listed here. The format follows [Keep a 
 - A mobile-first review site built with Nuxt UI: review, ratings and tags, a full screen feed, a settings page, readable events, and reports in a side pane.
 - A clip editor with a timeline, trim handles, split and delete.
 - Results: how posted clips did, fed back into clip budgets, ranking and posting slots.
+- A Get started guide on the review site's Today page for a new install: log in to Twitch with your own developer app first, then add the first streamers. An empty Streamers page says what to do next.
 - Find streamers: suggestions from live samples and Twitch clips in several categories, and adding or removing streamers with their categories on the site.
 - Daily Twitch top clips from the watched streamers, made into clips.
 - Instagram and Facebook Reels publishing, off by default, with numbers read back from Meta.

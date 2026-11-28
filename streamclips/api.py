@@ -354,7 +354,26 @@ def today(app) -> dict:
         "health": {"services": {k: (v is not None and v < 120) for k, v in st["heartbeats_age_s"].items()},
                    "twitch_auth": bool(st["auth"].get("ok"))},
         "warnings": _warnings(conn), "disk": st["disk"], "run": st["run"], "run_days": app.cfg["run"]["days"],
+        "setup": setup_view(app, conn, st["auth"]),
     }
+
+
+# What client_id is before the owner puts their own Twitch app's in (config default, example file)
+PLACEHOLDER_CLIENT_IDS = {"", "REPLACE_ME"}
+
+
+def setup_view(app, conn, auth: dict | None = None) -> dict:
+    """The first steps of a new install, in order: the owner's own Twitch app and its login
+    (`twitch.client_id`, then `clips auth login`), then the first streamers. Today and Streamers
+    show what is left until `done`."""
+    if auth is None:
+        auth = db.meta_get(conn, "auth_state", {}) or {}
+    logged_in = bool(auth.get("ok"))
+    has_app = logged_in or str(app.cfg["twitch"].get("client_id") or "").strip() not in PLACEHOLDER_CLIENT_IDS
+    n = conn.execute("SELECT COUNT(*) FROM channels WHERE enabled=1").fetchone()[0]
+    return {"app": has_app, "login": logged_in, "login_error": None if logged_in else (auth.get("error") or None),
+            "streamers": n, "config_path": app.cfg.path or "/etc/clips/clips.toml",
+            "done": has_app and logged_in and n > 0}
 
 
 def queue(app) -> dict:
@@ -617,7 +636,7 @@ def streamers(app) -> dict:
                  "time": app.ts(r["removed_at"], "%H:%M")} for r in watch.pending_removals(conn)]
     return {"streamers": out, "slots": int(cfg["capture"]["max_recordings"]), "used": len(recording),
             "removing": removing, "max_streamers": watch.MAX_STREAMERS, "default_category": default,
-            "categories": watch.all_categories(conn),
+            "categories": watch.all_categories(conn), "setup": setup_view(app, conn),
             "poll_s": int(cfg["twitch"]["poll_interval_s"]),
             "modes": [{"key": k, "label": v, "hint": control.MODE_HINTS[k]} for k, v in control.MODES],
             "learned": {"n_good": s["n_good"], "n_bad": s["n_bad"], "good": top(s["good"]), "bad": top(s["bad"])}}
