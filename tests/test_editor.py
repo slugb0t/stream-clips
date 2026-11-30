@@ -144,21 +144,21 @@ class EditorTest(unittest.TestCase):
                         str(self.d / "thumb.jpg")], check=True)
 
     def test_requests_are_checked(self):
-        ok, msg = editor.request(self.conn, self.cfg, "c1", {"segments": [[0, 12]]}, "dorian")
+        ok, msg = editor.request(self.conn, self.cfg, "c1", {"segments": [[0, 12]]}, "owner")
         self.assertEqual((ok, msg), (False, "nothing to change"))
-        ok, msg = editor.request(self.conn, self.cfg, "c1", {"segments": [[0, 12]], "layout": "webcam"}, "dorian")
+        ok, msg = editor.request(self.conn, self.cfg, "c1", {"segments": [[0, 12]], "layout": "webcam"}, "owner")
         self.assertFalse(ok)
         self.assertIn("no webcam measured", msg)
-        self.assertFalse(editor.request_undo(self.conn, "c1", "dorian")[0])
-        publish.set_entry(self.conn, "c1", "instagram", {"state": "queued", "at": time.time(), "by": "dorian"})
-        ok, msg = editor.request(self.conn, self.cfg, "c1", {"segments": [[1, 9]]}, "dorian")
+        self.assertFalse(editor.request_undo(self.conn, "c1", "owner")[0])
+        publish.set_entry(self.conn, "c1", "instagram", {"state": "queued", "at": time.time(), "by": "owner"})
+        ok, msg = editor.request(self.conn, self.cfg, "c1", {"segments": [[1, 9]]}, "owner")
         self.assertFalse(ok)
         self.assertIn("being published on Instagram", msg)
-        publish.set_entry(self.conn, "c1", "instagram", {"state": "failed", "at": time.time(), "by": "dorian"})
-        ok, msg = editor.request(self.conn, self.cfg, "c1", {"segments": [[1, 9]]}, "dorian")
+        publish.set_entry(self.conn, "c1", "instagram", {"state": "failed", "at": time.time(), "by": "owner"})
+        ok, msg = editor.request(self.conn, self.cfg, "c1", {"segments": [[1, 9]]}, "owner")
         self.assertTrue(ok, msg)
         self.assertEqual(self.edit_row()["state"], "queued")
-        self.assertFalse(editor.request(self.conn, self.cfg, "c1", {"segments": [[1, 8]]}, "dorian")[0])  # one at a time
+        self.assertFalse(editor.request(self.conn, self.cfg, "c1", {"segments": [[1, 8]]}, "owner")[0])  # one at a time
 
     def test_publishing_waits_for_an_edit_and_clean_up_keeps_it(self):
         self.cfg["instagram"]["enabled"] = True
@@ -166,7 +166,7 @@ class EditorTest(unittest.TestCase):
 
         instagram.save_token(self.cfg["instagram"], {"page_token": "T", "page_id": "P1", "ig_user_id": "IG9"})
         self.conn.execute("UPDATE posts SET status='approved' WHERE candidate_id='c1'")
-        publish.request_publish(self.conn, "c1", "dorian", "instagram")
+        publish.request_publish(self.conn, "c1", "owner", "instagram")
         self.conn.execute("INSERT INTO clip_edits(candidate_id,state,edit,requested_at) VALUES('c1','rendering','{}',?)",
                           (time.time(),))
         calls = []
@@ -199,7 +199,7 @@ class EditorTest(unittest.TestCase):
         self.files()
         before = (self.d / "portrait.mp4").read_bytes()
         ok, msg = editor.request(self.conn, self.cfg, "c1", {"segments": [[0, 4], [6, 10]], "texts": {"0": "BRO said it"}},
-                                 "dorian")
+                                 "owner")
         self.assertTrue(ok, msg)
         self.assertTrue(editor.step(self.conn, self.cfg))
         row = self.edit_row()
@@ -222,8 +222,23 @@ class EditorTest(unittest.TestCase):
         self.assertTrue(got["base_url"].endswith("portrait.orig.mp4"))
         self.assertEqual(got["edit"]["segments"], [[0.0, 4.0], [6.0, 10.0]])
         self.assertEqual(got["lines"][0]["text"], "BRO said it")
-        self.assertTrue(Path(got["filmstrip_url"]).exists())
-        ok, msg = editor.request_undo(self.conn, "c1", "dorian")
+        self.assertNotIn("filmstrip_url", got)
+        # the timeline: thumbnails and sound wave of the uncut clip, made once and kept
+        tl = editor.timeline(self.conn, self.cfg, "c1", lambda p: str(p))
+        self.assertTrue(Path(tl["url"]).exists())
+        self.assertEqual(tl["url"], str(self.d / "timeline.jpg"))
+        self.assertGreaterEqual(tl["frames"], 11)  # about one a second of 12 s
+        self.assertEqual(tl["rate"], 1.0)
+        self.assertEqual(tl["peaks_per_s"], 20)
+        self.assertAlmostEqual(len(tl["peaks"]), 240, delta=3)
+        self.assertGreater(max(tl["peaks"]), 0.5)  # the test tone is loud
+        self.assertNotIn("key", tl)
+        made = (self.d / "timeline.json").stat().st_mtime_ns
+        self.assertEqual(editor.timeline(self.conn, self.cfg, "c1", lambda p: str(p))["frames"], tl["frames"])
+        self.assertEqual((self.d / "timeline.json").stat().st_mtime_ns, made)  # kept, not made again
+        self.assertFalse(list(self.d.glob(".timeline-*")))
+        self.assertIn("timeline.jpg", cleanup.video_files("short"))
+        ok, msg = editor.request_undo(self.conn, "c1", "owner")
         self.assertTrue(ok, msg)
         self.assertTrue(editor.step(self.conn, self.cfg))
         self.assertEqual((self.d / "portrait.mp4").read_bytes(), before)
@@ -242,7 +257,7 @@ class EditorTest(unittest.TestCase):
         got = editor.info(self.conn, self.cfg, "c1", lambda p: str(p))
         self.assertEqual({x["key"]: x["ok"] for x in got["layouts"]}, {"whole": True, "webcam": True})
         self.assertEqual(got["layout_now"]["key"], "whole")
-        ok, msg = editor.request(self.conn, self.cfg, "c1", {"segments": [[2, 10]], "layout": "webcam"}, "dorian")
+        ok, msg = editor.request(self.conn, self.cfg, "c1", {"segments": [[2, 10]], "layout": "webcam"}, "owner")
         self.assertTrue(ok, msg)
         self.assertIn("minute and a half", msg)
         editor.step(self.conn, self.cfg)
@@ -254,7 +269,7 @@ class EditorTest(unittest.TestCase):
         self.assertTrue(got["base_url"].endswith("portrait.layout.mp4"))
         self.assertEqual(got["base_layout"], "webcam")
         # back to the layout it was rendered in: the other-layout copy goes
-        ok, msg = editor.request(self.conn, self.cfg, "c1", {"segments": [[2, 10]], "layout": "whole"}, "dorian")
+        ok, msg = editor.request(self.conn, self.cfg, "c1", {"segments": [[2, 10]], "layout": "whole"}, "owner")
         self.assertTrue(ok, msg)
         editor.step(self.conn, self.cfg)
         self.assertEqual(self.edit_row()["state"], "done")

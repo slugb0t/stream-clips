@@ -41,3 +41,49 @@ describe('clip editor timeline', () => {
     expect(withDownload('/media/a.mp4')).toBe('/media/a.mp4?download=1')
   })
 })
+
+import { deletePart, merged, moveEdge, offsets, partAt, rulerStep, shortClock, splitAt, toEdited, toSource } from '../app/utils/edit'
+
+describe('timeline in edited time', () => {
+  const p: Part[] = [[1, 3], [5, 10]]
+  it('maps between edited and uncut time', () => {
+    expect(offsets(p)).toEqual([0, 2])
+    expect(toSource(p, 0)).toBe(1)
+    expect(toSource(p, 2.5)).toBe(5.5)
+    expect(toSource(p, 99)).toBe(10)
+    expect(toEdited(p, 0.5)).toBe(0)
+    expect(toEdited(p, 4)).toBe(2) // in a cut: where the next part starts
+    expect(toEdited(p, 6)).toBe(3)
+    expect(toEdited(p, 11)).toBe(7)
+    expect(partAt(p, 4)).toBe(-1)
+    expect(partAt(p, 5)).toBe(1)
+  })
+  it('splits at the playhead and deletes a part, closing the gap', () => {
+    const s = splitAt(ALL, 4)!
+    expect(s).toEqual([[0, 4], [4, 12]])
+    expect(splitAt(ALL, 0.1)).toBeNull()
+    expect(splitAt(p, 4)).toBeNull()
+    const d = deletePart(splitAt(s, 8)!, 1)
+    expect(d).toEqual([[0, 4], [8, 12]])
+    expect(keptLength(d)).toBe(8)
+    expect(deletePart([[0, 12]], 0)).toEqual([[0, 12]])
+    expect(merged(s)).toEqual([[0, 12]])
+    expect(merged(d)).toEqual(d)
+  })
+  it('moves an edge only as far as the neighbours and the shortest clip allow', () => {
+    expect(moveEdge(p, 1, 'start', 2, 12, 3)).toEqual([[1, 3], [3, 10]]) // stops at the part before
+    expect(moveEdge(p, 0, 'end', 6, 12, 3)).toEqual([[1, 5], [5, 10]])
+    expect(moveEdge(p, 1, 'end', 20, 12, 3)).toEqual([[1, 3], [5, 12]]) // the clip's end
+    expect(moveEdge(p, 0, 'start', -4, 12, 3)).toEqual([[0, 3], [5, 10]])
+    expect(moveEdge(p, 1, 'end', 5.1, 12, 3)).toEqual([[1, 3], [5, 6]]) // kept at 3 s in all
+    expect(moveEdge([[0, 4]], 0, 'end', 1, 12, 3)).toEqual([[0, 3]])
+  })
+  it('labels the ruler', () => {
+    expect(rulerStep(30)).toBe(2)
+    expect(rulerStep(200)).toBe(0.5)
+    expect(rulerStep(1)).toBe(60)
+    expect(shortClock(5)).toBe('0:05')
+    expect(shortClock(65)).toBe('1:05')
+    expect(shortClock(2.5)).toBe('0:02.5')
+  })
+})

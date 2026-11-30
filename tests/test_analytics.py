@@ -87,11 +87,11 @@ class StoreTest(unittest.TestCase):
         (d / "thumb.jpg").write_bytes(JPEG)
         self.conn.execute("INSERT INTO candidates(id,login,status,preset,dir,peak_ratio,created_at,refined_start,refined_end,source) "
                           "VALUES(?,?,'ready','short',?,?,?,0,30,?)", (cid, login, str(d), peak, self.now - done_h * H, source))
-        posted = json.dumps({"done": {"at": self.now - done_h * H, "by": "dorian"}}) if status == "posted" else "{}"
+        posted = json.dumps({"done": {"at": self.now - done_h * H, "by": "owner"}}) if status == "posted" else "{}"
         self.conn.execute("INSERT INTO posts(candidate_id,login,status,status_by,status_at,caption,posted,score,llm_score) "
-                          "VALUES(?,?,?,?,?,?,?,5,7)", (cid, login, status, "dorian", self.now - done_h * H, f"caption {cid}", posted))
+                          "VALUES(?,?,?,?,?,?,?,5,7)", (cid, login, status, "owner", self.now - done_h * H, f"caption {cid}", posted))
 
-    def save(self, cid, by="dorian", now=None, **entry):
+    def save(self, cid, by="owner", now=None, **entry):
         return analytics.save(self.conn, self.cfg, cid, [entry], by, now=now or self.now)
 
     def test_save_marks_the_platform_posted_and_keeps_history(self):
@@ -341,7 +341,7 @@ class StoreTest(unittest.TestCase):
             cfg = self.cfg
             conn = staticmethod(lambda: self.conn)
 
-        ok, msg = postdesk.handle_action(App, "c1", {"action": ["stats"], "platform": ["tiktok"], "views": ["900"]}, "dorian")
+        ok, msg = postdesk.handle_action(App, "c1", {"action": ["stats"], "platform": ["tiktok"], "views": ["900"]}, "owner")
         self.assertTrue(ok, msg)
         self.assertEqual(self.conn.execute("SELECT views FROM post_stats").fetchone()[0], 900)
 

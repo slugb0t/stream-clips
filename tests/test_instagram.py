@@ -89,7 +89,7 @@ class PublishTest(unittest.TestCase):
 
     def test_publishes_with_direct_upload_and_records_the_link(self):
         s = FakeSession()
-        url = instagram.publish_post(self.conn, self.cfg, "c1", "dorian", self.client(s), prepare_fn=lambda a, b, k: shutil.copy(a, b))
+        url = instagram.publish_post(self.conn, self.cfg, "c1", "owner", self.client(s), prepare_fn=lambda a, b, k: shutil.copy(a, b))
         self.assertEqual(url, "https://www.instagram.com/reel/abc/")
         create = next(c for c in s.calls if c["url"].endswith("/IG9/media"))
         self.assertTrue(create["url"].startswith("https://graph.facebook.com/v27.0/"))
@@ -105,7 +105,7 @@ class PublishTest(unittest.TestCase):
         pub = next(c for c in s.calls if c["url"].endswith("/media_publish"))
         self.assertEqual(pub["data"], {"creation_id": "C1"})
         e = self.entry()
-        self.assertEqual((e["state"], e["id"], e["url"], e["by"]), ("done", "M1", url, "dorian"))
+        self.assertEqual((e["state"], e["id"], e["url"], e["by"]), ("done", "M1", url, "owner"))
         self.assertEqual(self.conn.execute("SELECT status FROM posts").fetchone()[0], "posted")
         self.assertEqual(list(Path(self.cfg["instagram"]["tmp_dir"]).iterdir()), [])  # upload copy removed
         with self.assertRaises(instagram.InstagramError):  # never twice
@@ -129,10 +129,10 @@ class PublishTest(unittest.TestCase):
         self.assertEqual(self.entry()["state"], "failed")
 
     def test_owner_request_and_restart_recovery(self):
-        ok, _ = instagram.request_publish(self.conn, "c1", "dorian")
+        ok, _ = instagram.request_publish(self.conn, "c1", "owner")
         self.assertTrue(ok)
         self.assertEqual(self.entry()["state"], "queued")
-        self.assertFalse(instagram.request_publish(self.conn, "c1", "dorian")[0])
+        self.assertFalse(instagram.request_publish(self.conn, "c1", "owner")[0])
         instagram.set_entry(self.conn, "c1", {"state": "publishing", "at": time.time(), "by": "auto"})
         instagram.recover_interrupted(self.conn)
         e = self.entry()
@@ -150,11 +150,11 @@ class PublishTest(unittest.TestCase):
                                             + [{"permission": "pages_manage_posts", "status": "declined"}]})
                 return FakeResponse(body={"data": [
                     {"id": "P0", "name": "Other page", "access_token": "X"},
-                    {"id": "P1", "name": "Dead in Chat", "access_token": TOKEN,
-                     "instagram_business_account": {"id": "IG9", "username": "deadinchat"}}]})
+                    {"id": "P1", "name": "Example Clips", "access_token": TOKEN,
+                     "instagram_business_account": {"id": "IG9", "username": "exampleclips"}}]})
 
         info = instagram.login(self.cfg["instagram"], "app", "app-secret", "short", session=LoginSession())
-        self.assertEqual((info["username"], info["page_name"], info["missing"]), ("deadinchat", "Dead in Chat", ["pages_manage_posts"]))
+        self.assertEqual((info["username"], info["page_name"], info["missing"]), ("exampleclips", "Example Clips", ["pages_manage_posts"]))
         self.assertNotIn(TOKEN, json.dumps(info))
         stored = instagram.load_token(self.cfg["instagram"])
         self.assertEqual((stored["page_token"], stored["ig_user_id"]), (TOKEN, "IG9"))
@@ -168,9 +168,9 @@ class PublishTest(unittest.TestCase):
         state = {"backoff_until": time.time() + 600}
         with mock.patch.object(instagram, "publish_post") as pub:
             self.assertFalse(instagram.publish_step(self.conn, self.cfg, state))  # automatic, paused
-            instagram.request_publish(self.conn, "c1", "dorian")
+            instagram.request_publish(self.conn, "c1", "owner")
             self.assertTrue(instagram.publish_step(self.conn, self.cfg, state))  # owner, not paused
-            pub.assert_called_once_with(self.conn, self.cfg, "c1", "dorian")
+            pub.assert_called_once_with(self.conn, self.cfg, "c1", "owner")
             self.cfg["instagram"]["enabled"] = False
             pub.reset_mock()
             self.assertFalse(instagram.publish_step(self.conn, self.cfg, {}))  # switched off: nothing
@@ -196,7 +196,7 @@ class DueTest(unittest.TestCase):
         rows = [self.row("late", slot="21:30"), self.row("early", slot="19:00"), self.row("future", slot="23:00"),
                 self.row("auto", status="auto_picked", slot="12:00"),
                 self.row("done", slot="16:00", posted={"instagram": {"url": "x"}}),
-                self.row("tired", slot="16:00", posted={"instagram": {"state": "failed", "attempts": 3}}),
+                self.row("tired", slot="16:00", posted={"instagram": {"state": "failed", "attempts": self.ICFG["max_attempts"]}}),
                 self.row("old", day="2026-11-10", slot="12:00")]
         self.assertEqual(instagram.due(rows, now, self.ICFG, 0)[0]["candidate_id"], "early")
         self.assertEqual(instagram.due(rows, now, dict(self.ICFG, auto_publish="all"), 0)[0]["candidate_id"], "auto")

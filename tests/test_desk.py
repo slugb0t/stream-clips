@@ -58,8 +58,8 @@ class TasteTest(unittest.TestCase):
         self.conn = db.connect(str(Path(self.tmp.name) / "state.db"))
         db.init(self.conn)
         now = time.time()
-        for i, (login, status, by) in enumerate([("kai", "rejected", "dorian")] * 9 + [("kai", "approved", "dorian")] * 4
-                                                + [("peanut", "approved", "dorian")] * 3 + [("peanut", "auto_picked", "auto"),
+        for i, (login, status, by) in enumerate([("kai", "rejected", "owner")] * 9 + [("kai", "approved", "owner")] * 4
+                                                + [("peanut", "approved", "owner")] * 3 + [("peanut", "auto_picked", "auto"),
                                                                                            ("peanut", "draft", "model")]):
             cid = f"{login}-{i}"
             self.conn.execute("INSERT INTO candidates(id,login,status,preset,peak_ratio,created_at) VALUES(?,?,?,?,?,?)",
@@ -67,7 +67,7 @@ class TasteTest(unittest.TestCase):
             self.conn.execute("INSERT INTO posts(candidate_id,login,status,status_by,status_at,llm_score,llm_reason,caption) "
                               "VALUES(?,?,?,?,?,?,?,?)", (cid, login, status, by, now + i, 8, f"what happened {i}", "cap"))
         self.conn.execute("INSERT INTO post_feedback(candidate_id,t,source,kind,text,reasons) VALUES(?,?,?,?,?,?)",
-                          ("kai-8", now, "dorian", "reject", "", json.dumps(["boring", "needs_context"])))
+                          ("kai-8", now, "owner", "reject", "", json.dumps(["boring", "needs_context"])))
 
     def tearDown(self):
         self.conn.close()
@@ -128,7 +128,8 @@ class CleanupTest(unittest.TestCase):
 
     def test_policy(self):
         full = ["portrait.mp4", "portrait_clean.mp4", "portrait.orig.mp4", "portrait_clean.orig.mp4", "portrait.layout.mp4",
-                "portrait_clean.layout.mp4", "filmstrip.jpg", "snippet.mp4", "portrait.prev.mp4"]  # with the editor's copies
+                "portrait_clean.layout.mp4", "filmstrip.jpg", "timeline.jpg", "timeline.json", "snippet.mp4",
+                "portrait.prev.mp4"]  # with the editor's copies
         src = ["snippet.mp4", "portrait.prev.mp4"]
         plan = cleanup.plan
         self.assertEqual(plan(self.c(p_status="posted", p_status_at=10, p_posted='{"done": {}}'), 11, self.CC), (full, "done"))
@@ -240,7 +241,7 @@ class ControlTest(unittest.TestCase):
 
     def test_swap_skip_never_and_expiry(self):
         self.assertEqual(self.state()["c"], ("waiting_capacity", 0))
-        ok, _ = control.swap(self.conn, "c", "a", "dorian")
+        ok, _ = control.swap(self.conn, "c", "a", "owner")
         self.assertTrue(ok)
         self.mon.admit()
         st = self.state()
@@ -249,13 +250,13 @@ class ControlTest(unittest.TestCase):
         self.mon.admit()
         self.assertEqual(self.state()["a"][0], "waiting_capacity")
         self.assertIsNone(control.load(self.conn)["a"]["skip"])
-        control.set_mode(self.conn, "b", "never", "dorian")
+        control.set_mode(self.conn, "b", "never", "owner")
         self.mon.admit()
         st = self.state()
         self.assertEqual(st["b"], ("off_by_owner", 0))
         self.assertEqual({k for k, v in st.items() if v[1]}, {"a", "c"})
-        self.assertFalse(control.swap(self.conn, "b", "zzz", "dorian")[0])
-        self.assertFalse(control.set_mode(self.conn, "a", "sometimes", "dorian")[0])
+        self.assertFalse(control.swap(self.conn, "b", "zzz", "owner")[0])
+        self.assertFalse(control.set_mode(self.conn, "a", "sometimes", "owner")[0])
 
 
 @unittest.skipUnless(HAVE_TZ, "no time zone database")
@@ -283,7 +284,7 @@ class DoneAndFiltersTest(unittest.TestCase):
             self.conn.execute("INSERT INTO candidates(id,login,status,preset,dir,peak_ratio,media_onset,created_at) "
                               "VALUES(?,?,'ready','short',?,4.0,?,?)", (cid, login, str(d), now - i, now))
             self.conn.execute("INSERT INTO posts(candidate_id,login,created_at,updated_at,status,status_by,caption,hashtags,"
-                              "score,llm_score,plan_day,slot) VALUES(?,?,?,?,?,'dorian','cap','[]',?,8,?,?)",
+                              "score,llm_score,plan_day,slot) VALUES(?,?,?,?,?,'owner','cap','[]',?,8,?,?)",
                               (cid, login, now, now, status, score, "2026-11-20" if status == "approved" else None,
                                "12:00" if status == "approved" else None))
 
@@ -292,7 +293,7 @@ class DoneAndFiltersTest(unittest.TestCase):
         self.tmp.cleanup()
 
     def test_done_marks_posted_deletes_video_and_leaves_the_queue(self):
-        ok, msg = self.postdesk.handle_action(self.app, "c1", {"action": ["done"]}, "dorian")
+        ok, msg = self.postdesk.handle_action(self.app, "c1", {"action": ["done"]}, "owner")
         self.assertTrue(ok, msg)
         self.assertEqual(sorted(p.name for p in self.dirs["c1"].iterdir()), ["thumb.jpg"])
         p = self.conn.execute("SELECT status, posted FROM posts WHERE candidate_id='c1'").fetchone()
@@ -300,12 +301,12 @@ class DoneAndFiltersTest(unittest.TestCase):
         self.assertIn("done", json.loads(p["posted"]))
         _, body = self.postdesk.queue_page(self.app)
         self.assertNotIn("/p/c1", body)
-        self.assertFalse(self.postdesk.handle_action(self.app, "c1", {"action": ["approve"]}, "dorian")[0])
-        self.assertFalse(self.postdesk.handle_action(self.app, "c2", {"action": ["done"]}, "dorian")[0])  # not approved
+        self.assertFalse(self.postdesk.handle_action(self.app, "c1", {"action": ["approve"]}, "owner")[0])
+        self.assertFalse(self.postdesk.handle_action(self.app, "c2", {"action": ["done"]}, "owner")[0])  # not approved
 
     def test_reject_reasons_are_stored_and_shift_the_taste(self):
         ok, _ = self.postdesk.handle_action(self.app, "c2", {"action": ["reject"], "reason": ["boring", "bogus"],
-                                                              "reject_note": ["too dark"]}, "dorian")
+                                                              "reject_note": ["too dark"]}, "owner")
         self.assertTrue(ok)
         fb = self.conn.execute("SELECT text, reasons FROM post_feedback WHERE kind='reject'").fetchone()
         self.assertEqual((fb["text"], json.loads(fb["reasons"])), ("too dark", ["boring"]))
@@ -313,22 +314,22 @@ class DoneAndFiltersTest(unittest.TestCase):
 
     def test_one_set_of_buttons_saves_the_feedback(self):
         act = self.postdesk.handle_action
-        ok, msg = act(self.app, "c3", {"action": ["save"], "tag": ["funny"]}, "dorian")  # a draft: tags wait for a decision
+        ok, msg = act(self.app, "c3", {"action": ["save"], "tag": ["funny"]}, "owner")  # a draft: tags wait for a decision
         self.assertTrue(ok, msg)
         self.assertIsNone(taste.latest_review(self.conn, "c3"))
-        ok, msg = act(self.app, "c3", {"action": ["approve"], "tag": ["funny", "bogus"], "rate_note": ["the jump"]}, "dorian")
+        ok, msg = act(self.app, "c3", {"action": ["approve"], "tag": ["funny", "bogus"], "rate_note": ["the jump"]}, "owner")
         self.assertTrue(ok, msg)
         r = taste.latest_review(self.conn, "c3")
         self.assertEqual((r["verdict"], json.loads(r["reasons"]), r["note"], r["page"]), ("accept", ["funny"], "the jump", "posts"))
-        self.assertTrue(act(self.app, "c4", {"action": ["reject"], "tag": ["drags"]}, "dorian")[0])
+        self.assertTrue(act(self.app, "c4", {"action": ["reject"], "tag": ["drags"]}, "owner")[0])
         self.assertEqual(taste.latest_review(self.conn, "c4")["verdict"], "reject")
-        self.assertTrue(act(self.app, "c2", {"action": ["approve"]}, "dorian")[0])
+        self.assertTrue(act(self.app, "c2", {"action": ["approve"]}, "owner")[0])
         self.assertIsNone(taste.latest_review(self.conn, "c2"))  # no tags: the approval alone is the judgment
-        self.assertTrue(act(self.app, "c1", {"action": ["save"], "tag": ["good_cut"]}, "dorian")[0])  # approved earlier
+        self.assertTrue(act(self.app, "c1", {"action": ["save"], "tag": ["good_cut"]}, "owner")[0])  # approved earlier
         self.assertEqual(json.loads(taste.latest_review(self.conn, "c1")["reasons"]), ["good_cut"])
         self.conn.execute("INSERT INTO candidates(id,login,status,preset,dir,media_onset,created_at) "
                           "VALUES('c5','kai','ready','short',?,?,0)", (str(self.dirs["c4"].parent / "c5"), time.time()))
-        self.assertTrue(act(self.app, "c5", {"action": ["reject"], "tag": ["boring"]}, "dorian")[0])  # no draft yet
+        self.assertTrue(act(self.app, "c5", {"action": ["reject"], "tag": ["boring"]}, "owner")[0])  # no draft yet
         self.assertEqual(self.conn.execute("SELECT status FROM posts WHERE candidate_id='c5'").fetchone()[0], "rejected")
         lab = taste.labeled(self.conn)
         self.assertEqual({k: v["good"] for k, v in lab.items()},

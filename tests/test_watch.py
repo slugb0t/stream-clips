@@ -95,21 +95,29 @@ class SeedTest(Case):
         self.assertEqual(watch.ids_by_login(self.conn), {"kai": {GTA}, "speed": {GTA}})
 
     def test_default_game_is_what_captions_used_before(self):
+        # a setup that names its category and fixed tag reads the same as before the defaults went neutral
+        self.cfg["twitch"]["category_name"] = "Grand Theft Auto VI"
+        self.cfg["posts"]["fixed_tags"] = ["#GTA6"]
         self.seeded()
         g = watch.game_for(self.conn, self.cfg, None)
         pc = self.cfg["posts"]
-        old = posts.default_game(pc)
+        old = posts.default_game(pc, self.cfg["twitch"]["category_name"])
         self.assertEqual((g["activity"], g["short"], g["tags"], g["pool"]), (old["activity"], old["short"], old["tags"], old["pool"]))
         self.assertEqual(g, watch.game_for(self.conn, self.cfg, GTA))
-        self.assertEqual(watch.game_for(self.conn, self.cfg, None)["tags"], pc["fixed_tags"])
+        self.assertEqual(watch.game_for(self.conn, self.cfg, None)["tags"], ["#GTA6"])
         clip = {"display": "Kai", "login": "kai", "duration": 20, "peak_ratio": 3, "peak_unique": 9, "caption_text": "",
                 "transcript": "", "chat": []}
-        self.assertEqual(posts.build_user_prompt(clip, pc, [], [], game=g), posts.build_user_prompt(clip, pc, [], []))
+        self.assertEqual(posts.build_user_prompt(clip, pc, [], [], game=g), posts.build_user_prompt(clip, pc, [], [], game=old))
         self.assertEqual(layout.what_of(g), "the game GTA VI")
-        # (fresh database, nothing resolved: still GTA VI as before)
+        # (fresh database, nothing resolved: the configured category)
         empty = db.connect(str(self.root / "empty.db"))
         db.init(empty)
         self.assertEqual(watch.game_for(empty, self.cfg, None)["activity"], "playing GTA VI")
+        # nothing set: neutral, with the category's own hashtag
+        plain = config.load("/nonexistent.toml")
+        self.assertEqual(watch.game_for(empty, plain, None)["activity"], "streaming in Just Chatting")
+        self.assertEqual(watch.game_for(empty, plain, None)["tags"], ["#JustChatting"])
+        self.assertEqual(layout.what_of(None), "a game")
         empty.close()
 
 
@@ -119,10 +127,10 @@ class AddTest(Case):
         self.seeded()
 
     def test_unknown_account(self):
-        ok, msg = watch.add(self.conn, self.cfg, self.helix, "nobody_here", None, "dorian")
+        ok, msg = watch.add(self.conn, self.cfg, self.helix, "nobody_here", None, "owner")
         self.assertFalse(ok)
         self.assertIn("No Twitch account named nobody_here", msg)
-        ok, msg = watch.add(self.conn, self.cfg, self.helix, "not a login", None, "dorian")
+        ok, msg = watch.add(self.conn, self.cfg, self.helix, "not a login", None, "owner")
         self.assertFalse(ok)
         self.assertEqual(self.helix.calls, [("users", ("nobody_here",))])  # junk never reaches Twitch
 
@@ -133,48 +141,48 @@ class AddTest(Case):
         self.assertEqual(info["live"]["game"], "Minecraft")
         self.assertEqual(info["last_category"], {"id": MC, "name": "Minecraft"})
         self.assertFalse(info["watched"] or info["removed_before"])
-        ok, msg = watch.add(self.conn, self.cfg, self.helix, "@newbie", None, "dorian")
+        ok, msg = watch.add(self.conn, self.cfg, self.helix, "@newbie", None, "owner")
         self.assertTrue(ok, msg)
         r = self.conn.execute("SELECT * FROM channels WHERE login='newbie'").fetchone()
         self.assertEqual((r["enabled"], r["broadcaster_id"], r["resolved_name"], r["cfg_order"], r["added_by"], r["state"]),
-                         (1, "900", "NewBie", 2, "dorian", "offline"))
+                         (1, "900", "NewBie", 2, "owner", "offline"))
         self.assertEqual(watch.ids_by_login(self.conn)["newbie"], {GTA})  # GTA VI unless picked otherwise
         self.assertTrue(watch.stamp_path(self.cfg).exists())  # tells clips-recorders.path
-        ok, msg = watch.add(self.conn, self.cfg, self.helix, "newbie", None, "dorian")
+        ok, msg = watch.add(self.conn, self.cfg, self.helix, "newbie", None, "owner")
         self.assertFalse(ok)
         self.assertIn("already", msg)
         self.assertTrue(watch.lookup(self.conn, self.helix, "newbie")["watched"])
 
     def test_categories_are_checked_on_twitch(self):
-        ok, msg = watch.add(self.conn, self.cfg, self.helix, "newbie", [{"id": "999", "name": "Fake"}], "dorian")
+        ok, msg = watch.add(self.conn, self.cfg, self.helix, "newbie", [{"id": "999", "name": "Fake"}], "owner")
         self.assertFalse(ok)
         self.assertIn("unknown Twitch category", msg)
-        ok, _ = watch.add(self.conn, self.cfg, self.helix, "newbie", [{"id": MC, "name": "anything"}, GTA], "dorian")
+        ok, _ = watch.add(self.conn, self.cfg, self.helix, "newbie", [{"id": MC, "name": "anything"}, GTA], "owner")
         self.assertTrue(ok)
         cats = watch.categories_by_login(self.conn)["newbie"]
         self.assertEqual([(c["id"], c["name"], c["tag"]) for c in cats], [(MC, "Minecraft", "#Minecraft"),
                                                                          (GTA, "Grand Theft Auto VI", "#GTA6")])
-        ok, msg = watch.set_categories(self.conn, self.cfg, self.helix, "newbie", [], "dorian")
+        ok, msg = watch.set_categories(self.conn, self.cfg, self.helix, "newbie", [], "owner")
         self.assertFalse(ok)
         self.assertIn("at least one", msg)
-        ok, _ = watch.set_categories(self.conn, self.cfg, self.helix, "newbie", [CHAT], "dorian")
+        ok, _ = watch.set_categories(self.conn, self.cfg, self.helix, "newbie", [CHAT], "owner")
         self.assertTrue(ok)
         self.assertEqual(watch.ids_by_login(self.conn)["newbie"], {CHAT})
-        ok, _ = watch.set_categories(self.conn, self.cfg, self.helix, "nobody", [GTA], "dorian")
+        ok, _ = watch.set_categories(self.conn, self.cfg, self.helix, "nobody", [GTA], "owner")
         self.assertFalse(ok)
 
     def test_full_list(self):
         saved = watch.MAX_STREAMERS
         watch.MAX_STREAMERS = 2
         try:
-            ok, msg = watch.add(self.conn, self.cfg, self.helix, "newbie", None, "dorian")
+            ok, msg = watch.add(self.conn, self.cfg, self.helix, "newbie", None, "owner")
         finally:
             watch.MAX_STREAMERS = saved
         self.assertFalse(ok)
         self.assertIn("full", msg)
 
     def test_other_games_get_their_own_hashtags(self):
-        watch.add(self.conn, self.cfg, self.helix, "newbie", [MC, CHAT], "dorian")
+        watch.add(self.conn, self.cfg, self.helix, "newbie", [MC, CHAT], "owner")
         g = watch.game_for(self.conn, self.cfg, MC)
         self.assertEqual((g["short"], g["tags"], g["activity"], g["game"]), ("Minecraft", ["#Minecraft"], "playing Minecraft", True))
         self.assertEqual(g["pool"], self.cfg["posts"]["other_hashtag_pool"])
@@ -188,11 +196,11 @@ class AddTest(Case):
         self.assertIn("Twitch category: Just Chatting", text)
         self.assertNotIn("GTA", text)
         self.assertEqual(posts.tags_for("newbie", ["#clips"], self.cfg["posts"], g["tags"]), ["#Minecraft", "#newbie", "#clips"])
-        ok, _ = watch.edit_category(self.conn, MC, "MC", "#MinecraftClips", "dorian")
+        ok, _ = watch.edit_category(self.conn, MC, "MC", "#MinecraftClips", "owner")
         self.assertTrue(ok)
         self.assertEqual(watch.game_for(self.conn, self.cfg, MC)["tags"], ["#MinecraftClips"])
         self.assertEqual(watch.game_for(self.conn, self.cfg, MC)["activity"], "playing MC")
-        self.assertFalse(watch.edit_category(self.conn, MC, None, "!!!", "dorian")[0])
+        self.assertFalse(watch.edit_category(self.conn, MC, None, "!!!", "owner")[0])
 
 
 class RemoveTest(Case):
@@ -222,7 +230,7 @@ class RemoveTest(Case):
         prev = watch.removal_preview(self.conn, self.cfg, "kai")
         self.assertEqual((prev["clips"], prev["posts"], prev["in_progress"]), (2, 1, 1))
         self.assertTrue((self.root / "raw" / "kai").exists())  # the preview deletes nothing
-        ok, _ = watch.remove(self.conn, self.cfg, "Kai", "dorian")
+        ok, _ = watch.remove(self.conn, self.cfg, "Kai", "owner")
         self.assertTrue(ok)
         r = self.conn.execute("SELECT * FROM channels WHERE login='kai'").fetchone()
         self.assertEqual((r["enabled"], r["desired_capture"]), (0, 0))
@@ -249,29 +257,29 @@ class RemoveTest(Case):
         self.assertEqual(watch.finish_removals(self.conn, self.cfg), [])
 
     def test_left_over_recording_row_does_not_block_forever(self):
-        watch.remove(self.conn, self.cfg, "kai", "dorian")
+        watch.remove(self.conn, self.cfg, "kai", "owner")
         self.conn.execute("UPDATE candidates SET status='ready' WHERE id='k3'")
         later = time.time() + watch.REMOVE_WAIT_S + 1
         self.assertEqual([d["login"] for d in watch.finish_removals(self.conn, self.cfg, now=later)], ["kai"])
 
     def test_add_again_starts_fresh(self):
-        watch.remove(self.conn, self.cfg, "kai", "dorian")
+        watch.remove(self.conn, self.cfg, "kai", "owner")
         self.helix.users_["kai"] = {"id": "77", "login": "kai", "display_name": "Kai"}
-        ok, msg = watch.add(self.conn, self.cfg, self.helix, "kai", None, "dorian")
+        ok, msg = watch.add(self.conn, self.cfg, self.helix, "kai", None, "owner")
         self.assertFalse(ok)  # its purge has not finished
         self.assertIn("still being removed", msg)
         self.conn.execute("UPDATE recordings SET ended_at=? WHERE login='kai'", (time.time(),))
         self.conn.execute("UPDATE candidates SET status='ready' WHERE id='k3'")
         watch.finish_removals(self.conn, self.cfg)
         self.assertTrue(watch.lookup(self.conn, self.helix, "kai")["removed_before"])
-        ok, msg = watch.add(self.conn, self.cfg, self.helix, "kai", None, "dorian")
+        ok, msg = watch.add(self.conn, self.cfg, self.helix, "kai", None, "owner")
         self.assertTrue(ok, msg)
         r = self.conn.execute("SELECT * FROM channels WHERE login='kai'").fetchone()
         self.assertEqual((r["enabled"], r["removed_at"], r["purged_at"], r["desired_capture"], r["live"]), (1, None, None, 0, 0))
         self.assertEqual(set(self.status().values()), {"removed"})  # old clips stay removed
 
     def test_unknown_streamer(self):
-        self.assertFalse(watch.remove(self.conn, self.cfg, "nobody", "dorian")[0])
+        self.assertFalse(watch.remove(self.conn, self.cfg, "nobody", "owner")[0])
         self.assertIsNone(watch.removal_preview(self.conn, self.cfg, "nobody"))
 
 

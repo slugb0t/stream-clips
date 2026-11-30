@@ -106,7 +106,7 @@ class MetaStatsTest(unittest.TestCase):
         self.clip("ig", {"instagram": {"state": "done", "id": "M1"}}, 1.5)
         self.clip("young", {"instagram": {"state": "done", "id": "M2"}}, 0.5)
         self.clip("old", {"instagram": {"state": "done", "id": "M3"}}, 45)
-        self.clip("tt", {"done": {"by": "dorian"}}, 2)
+        self.clip("tt", {"done": {"by": "owner"}}, 2)
         t = metastats.targets(self.conn, self.cfg, self.now)
         self.assertEqual([(x["id"], x["platform"], x["day"]) for x in t], [("ig", "instagram", 1.0)])
         self.assertTrue(metastats.step(self.conn, self.cfg, {}, self.clients, self.now))
@@ -133,7 +133,7 @@ class MetaStatsTest(unittest.TestCase):
         self.assertEqual((s["views"], s["reposts"], s["avg_watch_s"]), (1500, None, None))
 
     def test_hand_posted_instagram_link_is_matched_once(self):
-        self.clip("hand", {"instagram": {"url": "https://www.instagram.com/reel/HAND42/?igsh=abc", "by": "dorian"}}, 3.2)
+        self.clip("hand", {"instagram": {"url": "https://www.instagram.com/reel/HAND42/?igsh=abc", "by": "owner"}}, 3.2)
         metastats.step(self.conn, self.cfg, {}, self.clients, self.now)
         self.assertEqual(self.stats("hand")[0]["views"], 1500)
         posted = json.loads(self.conn.execute("SELECT posted FROM posts WHERE candidate_id='hand'").fetchone()[0])
@@ -147,7 +147,7 @@ class MetaStatsTest(unittest.TestCase):
         s = self.stats("fb")[0]
         self.assertEqual((s["views"], s["likes"], s["comments"], s["shares"], s["avg_watch_s"]), (2200, 45, 4, 9, 5.1))
         self.assertEqual(metastats.fb_video_id("https://www.facebook.com/reel/1234567?s=x"), "1234567")
-        self.assertEqual(metastats.fb_video_id("https://www.facebook.com/deadinchat/videos/987654/"), "987654")
+        self.assertEqual(metastats.fb_video_id("https://www.facebook.com/exampleclips/videos/987654/"), "987654")
 
     def test_facebook_one_number_for_comments_and_shares(self):
         self.g.social = 15
@@ -173,10 +173,10 @@ class MetaStatsTest(unittest.TestCase):
     def test_only_platforms_posted_by_hand_are_asked_for(self):
         self.cfg["analytics"].update(due_after_h=24, due_window_days=14)
         self.clip("auto_ig", {"instagram": {"state": "done", "id": "M1"}}, 3)
-        self.clip("done_too", {"instagram": {"state": "done", "id": "M2"}, "done": {"by": "dorian"}}, 3)
-        self.clip("tt_typed", {"done": {"by": "dorian"}}, 3)
-        self.clip("ig_no_link", {"instagram": {"by": "dorian"}}, 3)
-        analytics.save(self.conn, self.cfg, "tt_typed", [{"platform": "tiktok", "views": "900"}], "dorian", self.now)
+        self.clip("done_too", {"instagram": {"state": "done", "id": "M2"}, "done": {"by": "owner"}}, 3)
+        self.clip("tt_typed", {"done": {"by": "owner"}}, 3)
+        self.clip("ig_no_link", {"instagram": {"by": "owner"}}, 3)
+        analytics.save(self.conn, self.cfg, "tt_typed", [{"platform": "tiktok", "views": "900"}], "owner", self.now)
         due = {d["id"]: d["platforms"] for d in analytics.due(self.conn, self.cfg, self.now)}
         self.assertEqual(due, {"done_too": [], "ig_no_link": ["instagram"]})
         Path(self.cfg["instagram"]["token_path"]).unlink()  # not connected: Instagram is asked for again

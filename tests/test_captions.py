@@ -69,6 +69,11 @@ class SpeakerDecisionTest(unittest.TestCase):
         self.assertTrue(speaker.decide(WS("okay"), ["Okay, we're over."], None, SCFG)[0])
         self.assertTrue(speaker.decide(WS("what are you"), ["Okay, what the hell are you doing?"], None, SCFG)[0])
 
+    def test_no_speech_gives_the_same_fields(self):
+        # a clip where no one talks: the worker reads lip_source from every answer
+        got = speaker.filter_words(Path("/nonexistent.mp4"), [], {}, SCFG)
+        self.assertEqual((got["kept"], got["runs"], got["lip_source"]), ([], [], "no speech"))
+
     def test_lip_threshold_learns_per_channel(self):
         cfg = dict(SCFG, lip_motion_max=2.2, lip_quantile=0.5, lip_min_samples=15)
         self.assertEqual(speaker.lip_threshold([5.0] * 5, cfg), 1.5)  # too few samples: default

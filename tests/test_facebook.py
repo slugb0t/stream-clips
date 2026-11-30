@@ -102,7 +102,7 @@ class FacebookTest(unittest.TestCase):
 
     def test_publishes_a_reel_and_records_the_link(self):
         s = FakeSession()
-        url = facebook.publish_post(self.conn, self.cfg, "c1", "dorian", self.client(s), prepare_fn=self.copy)
+        url = facebook.publish_post(self.conn, self.cfg, "c1", "owner", self.client(s), prepare_fn=self.copy)
         self.assertEqual(url, "https://www.facebook.com/reel/123")
         kinds = [(c["method"], c["url"].rsplit("/", 1)[-1]) for c in s.calls]
         self.assertEqual(kinds[:3], [("POST", "video_reels"), ("POST", "V1"), ("POST", "video_reels")])
@@ -144,7 +144,7 @@ class FacebookTest(unittest.TestCase):
 
         self.cfg["facebook"]["auto_publish"] = "approved"
         app = web.App(self.cfg)
-        ok, msg = postdesk.handle_action(app, "c1", {"action": "done"}, "dorian")
+        ok, msg = postdesk.handle_action(app, "c1", {"action": "done"}, "owner")
         self.assertTrue(ok)
         self.assertIn("once Facebook posted it", msg)
         self.assertTrue((self.clip / "portrait.mp4").exists())
@@ -169,7 +169,7 @@ class FacebookTest(unittest.TestCase):
         self.cfg["facebook"]["auto_publish"] = "all"
         self.assertEqual(publish.pending(self.cfg, dict(p, status="posted", planned_as="auto_picked")), ["facebook"])
         self.assertEqual(publish.pending(self.cfg, dict(p, plan_day="2026-01-01")), [])  # too late
-        tired = json.dumps({"facebook": {"state": "failed", "attempts": 3}})
+        tired = json.dumps({"facebook": {"state": "failed", "attempts": self.cfg["facebook"]["max_attempts"]}})
         self.assertEqual(publish.pending(self.cfg, dict(p, posted=tired)), [])
         self.cfg["facebook"]["auto_publish"] = "off"
         asked = json.dumps({"facebook": {"state": "queued", "at": 1}})
@@ -187,12 +187,12 @@ class FacebookTest(unittest.TestCase):
                                       dict(self.cfg["instagram"], auto_publish="approved"), 0, "instagram")[0])
 
     def test_owner_request_and_service_step(self):
-        ok, msg = publish.request_publish(self.conn, "c1", "dorian", "facebook")
+        ok, msg = publish.request_publish(self.conn, "c1", "owner", "facebook")
         self.assertTrue(ok)
         self.assertIn("Facebook", msg)
         calls = []
         self.assertTrue(publish.step(self.conn, self.cfg, "facebook", {}, lambda c, f, cid, by: calls.append((cid, by))))
-        self.assertEqual(calls, [("c1", "dorian")])
+        self.assertEqual(calls, [("c1", "owner")])
         publish.set_entry(self.conn, "c1", "facebook", {"state": "publishing", "at": time.time(), "by": "auto"})
         publish.recover_interrupted(self.conn, "facebook")
         e = publish.entry(self.post()["posted"], "facebook")

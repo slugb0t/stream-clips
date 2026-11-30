@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { ago, age, compact, composeText, dayLabel, errorText, filterQuery, filtersFrom, hoursMinutes, loginOf } from '../app/utils/text'
+import { ago, age, codeTimeLeft, compact, composeText, dayLabel, errorText, filterQuery, filtersFrom, hoursMinutes, loginOf } from '../app/utils/text'
 
 const DEF = { status: 'review', channel: '', sort: 'score' }
 
@@ -79,5 +79,15 @@ describe('compact', () => {
     expect([950, 12300, 1200000, 250000, 3e9].map(n => compact(n))).toEqual(['950', '12.3K', '1.2M', '250K', '3B'])
     expect(compact(null)).toBe('-')
     expect(compact(1000)).toBe('1K')
+  })
+})
+
+describe('codeTimeLeft', () => {
+  it('says how long a Twitch login code still works', () => {
+    expect(codeTimeLeft(1795)).toBe('30 minutes')
+    expect(codeTimeLeft(65)).toBe('1 minute')
+    expect(codeTimeLeft(20)).toBe('under a minute')
+    expect(codeTimeLeft(0)).toBe('no time')
+    expect(codeTimeLeft(undefined)).toBe('no time')
   })
 })
