@@ -24,7 +24,7 @@ watch(() => route.path, () => {
 
 const main = computed(() => [
   { label: 'Today', icon: 'i-lucide-house', to: '/', match: (p: string) => p === '/' },
-  { label: 'Posts', icon: 'i-lucide-clapperboard', to: '/posts', badge: badges.value.review, match: (p: string) => p.startsWith('/posts') || p.startsWith('/p/') },
+  { label: 'Posts', icon: 'i-lucide-clapperboard', to: '/posts', badge: badges.value.review, match: (p: string) => p.startsWith('/posts') || p.startsWith('/p/') || p === '/feed' },
   { label: 'Queue', icon: 'i-lucide-calendar-check', to: '/queue', badge: badges.value.plan, match: (p: string) => p.startsWith('/queue') },
   { label: 'Streamers', icon: 'i-lucide-radio-tower', to: '/streamers', match: (p: string) => p.startsWith('/streamers') || p.startsWith('/scout') }
 ])
@@ -32,14 +32,11 @@ const more = [
   { label: 'Results', icon: 'i-lucide-chart-no-axes-column', to: '/results' },
   { label: 'Find streamers', icon: 'i-lucide-telescope', to: '/scout' },
   { label: 'Status', icon: 'i-lucide-activity', to: '/status' },
-  { label: 'Pilot review', icon: 'i-lucide-clipboard-check', to: '/review' },
-  { label: 'Miss check', icon: 'i-lucide-scan-search', to: '/eval' },
-  { label: 'Reports', icon: 'i-lucide-file-text', to: '/reports' },
   { label: 'Settings', icon: 'i-lucide-settings', to: '/settings' }
 ]
 const sideItems = computed<NavigationMenuItem[][]>(() => [
   main.value.map(m => ({ label: m.label, icon: m.icon, to: m.to, badge: m.badge || undefined, active: m.match(route.path) })),
-  more.map(m => ({ ...m, active: route.path.startsWith(m.to) || (m.to === '/review' && route.path.startsWith('/c/')) || (m.to === '/eval' && route.path.startsWith('/e/')) }))
+  more.map(m => ({ ...m, active: route.path.startsWith(m.to) }))
 ])
 const moreActive = computed(() => more.some(m => route.path.startsWith(m.to)) || /^\/(c|e)\//.test(route.path))
 const detail = computed(() => route.meta.detail === true)

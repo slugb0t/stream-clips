@@ -53,7 +53,7 @@ async function doneTicked() {
 
 <template>
   <div :class="ticked.length ? 'pb-20' : ''">
-    <PageHeader title="Queue" :subtitle="data ? `${data.min_per_day} to ${data.max_per_day} posts a day at ${data.slots.join(', ')}` : ''">
+    <PageHeader title="Queue" :subtitle="data ? data.autopost.on ? `Automatic schedule: ${data.min_per_day} posts a day` : data.goal_enabled ? `Goal: ${data.min_per_day} to ${data.max_per_day} posts a day` : 'Post at your own pace. No daily goal.' : ''">
       <template #right>
         <UButton icon="i-lucide-refresh-cw" color="neutral" variant="ghost" square :loading="status === 'pending'" aria-label="Refresh" @click="refresh()" />
       </template>

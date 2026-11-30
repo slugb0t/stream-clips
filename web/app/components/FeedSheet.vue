@@ -51,7 +51,7 @@ const statusColor = computed(() => {
   const s = p.value?.status
   return s === 'approved' || s === 'auto_picked' ? 'success' : s === 'posted' ? 'primary' : s === 'rejected' ? 'error' : 'neutral'
 })
-function postingLine(state: string, at: number | null, auto: boolean) {
+function postingLine(state: string | null, at: number | null, auto: boolean) {
   if (state === 'done') return `posted${auto ? ' automatically' : ''} ${ago(at)}`
   if (state === 'queued' || state === 'publishing') return state
   if (state === 'failed') return 'last try failed'

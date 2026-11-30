@@ -108,10 +108,15 @@ function scoreColor(n: number) {
 
       <LoadError v-if="error" :message="error.message" @retry="refresh()" />
       <template v-else-if="data">
-        <p class="text-sm text-muted">
-          English streams of {{ data.label }}: hours streamed, how often viewers clip them, typical viewers, and whether they are
-          live when one of your {{ data.slots }} recorders is free. Scores are 0 to 100 against everyone seen, your streamers included.
-        </p>
+        <details class="rounded-xl border border-default bg-elevated/40 p-4">
+          <summary class="cursor-pointer text-sm font-semibold">How discovery scores work <span class="font-normal text-muted">0 to 100</span></summary>
+          <p class="mt-3 text-xs text-muted">Compared with {{ data.score_cohort }} scored streamers in {{ data.label }} over {{ data.days }} days, including your streamers. Higher means a stronger discovery signal.</p>
+          <div class="mt-3 flex h-3 overflow-hidden rounded-full" aria-hidden="true"><span v-for="factor in data.score_model" :key="factor.key" :class="{ 'bg-primary': factor.key === 'moments', 'bg-info': factor.key === 'hours', 'bg-success': factor.key === 'free', 'bg-warning': factor.key === 'viewers' }" :style="{ width: `${100 * factor.weight}%` }" /></div>
+          <div class="mt-3 grid grid-cols-2 gap-3 sm:grid-cols-4">
+            <div v-for="factor in data.score_model" :key="factor.key" class="text-xs"><span class="mr-1 inline-block size-2 rounded-full" :class="{ 'bg-primary': factor.key === 'moments', 'bg-info': factor.key === 'hours', 'bg-success': factor.key === 'free', 'bg-warning': factor.key === 'viewers' }" /><b>{{ Math.round(100 * factor.weight) }}%</b><p class="mt-1 text-muted">{{ factor.label }}</p></div>
+          </div>
+          <p class="mt-3 text-xs text-muted">{{ data.early ? 'Early sampling uses clip moments and viewers until a full day has been sampled.' : 'Hours, clip moments per hour, and viewers use relative ranks. Recorder availability uses the share of live time with a free recording slot.' }} Open a streamer's breakdown to see their actual points.</p>
+        </details>
         <UAlert
           v-if="data.error"
           color="warning"
@@ -172,6 +177,7 @@ function scoreColor(n: number) {
                   <span class="text-muted">·</span><span class="min-w-0">{{ w }}</span>
                 </li>
               </ul>
+              <ScoutScoreBreakdown :value="s" />
               <p v-if="s.live?.title" class="truncate text-xs text-muted">
                 "{{ s.live.title }}"
               </p>
@@ -187,16 +193,7 @@ function scoreColor(n: number) {
               </a>
               <div class="flex flex-wrap gap-2 pt-1">
                 <UButton label="Add" icon="i-lucide-user-plus" size="sm" :disabled="data.full" @click="add(s)" />
-                <UButton
-                  label="Twitch"
-                  icon="i-lucide-external-link"
-                  size="sm"
-                  color="neutral"
-                  variant="outline"
-                  :to="`https://www.twitch.tv/${encodeURIComponent(s.login)}`"
-                  target="_blank"
-                  rel="noopener noreferrer"
-                />
+                <a :href="`https://www.twitch.tv/${encodeURIComponent(s.login)}`" target="_blank" rel="noopener noreferrer" class="inline-flex items-center gap-1.5 rounded-md border border-default px-2.5 py-1.5 text-sm font-medium hover:bg-elevated"><UIcon name="i-lucide-external-link" class="size-4" />Twitch</a>
                 <UButton
                   label="Not for me"
                   icon="i-lucide-eye-off"
@@ -234,6 +231,7 @@ function scoreColor(n: number) {
                 <p class="text-xs text-muted">
                   {{ s.why.length ? s.why.join(' · ') : `not seen live in ${data.label} in this window` }}
                 </p>
+                <ScoutScoreBreakdown :value="s" class="mt-2" />
               </div>
               <div class="shrink-0 font-display text-lg font-bold tabular-nums" :class="scoreColor(s.score)">
                 {{ s.score }}

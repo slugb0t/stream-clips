@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import type { ChannelStatus, Status } from '~/utils/types'
-import { age, ago, compact, dayTime, hoursMinutes } from '~/utils/text'
+import { age, ago, compact, hoursMinutes } from '~/utils/text'
 
 const { data, error, refresh, status } = await useFetch<Status>('/api/status')
 const feed = ref<{ refresh: () => void } | null>(null)
@@ -9,7 +9,12 @@ function reload() {
   feed.value?.refresh()
 }
 
-const SERVICES: Record<string, string> = { monitor: 'Monitor', chat: 'Chat reader', worker: 'Clip worker' }
+import { isServiceIssue, type HealthIssue } from '~/utils/health'
+const helpOpen = ref(false)
+const issue = ref<HealthIssue>('monitor')
+function showHelp(key: HealthIssue) { issue.value = key; helpOpen.value = true }
+
+const SERVICES: Record<string, string> = { monitor: 'Monitor', chat: 'Chat reader', worker: 'Clip worker', posts: 'Caption and publishing' }
 const heartbeats = computed(() => Object.entries(data.value?.heartbeats_age_s ?? {}))
 const diskPct = computed(() => (data.value ? (100 * data.value.disk.raw_gb) / Math.max(1, data.value.disk.raw_quota_gb) : 0))
 const avatars = computed(() => Object.fromEntries((data.value?.channels ?? []).map(c => [c.login, c.profile?.avatar || ''])))
@@ -69,7 +74,7 @@ function recorded() {
   <div>
     <PageHeader
       title="Status"
-      :subtitle="data?.run ? `Pilot ${data.run.run_id}, day ${data.run.day} of ${data.run_days}` : 'No pilot run started yet'"
+      subtitle="System health, recording activity, and recent events"
     >
       <template #right>
         <UButton icon="i-lucide-refresh-cw" color="neutral" variant="ghost" square :loading="status === 'pending'" aria-label="Refresh" @click="reload()" />
@@ -78,27 +83,17 @@ function recorded() {
     <PageBody>
       <LoadError v-if="error" :message="error.message" @retry="refresh()" />
       <template v-else-if="data">
-        <p v-if="data.run" class="text-sm text-muted">
-          {{ dayTime(data.run.started_at) }} to {{ dayTime(data.run.planned_end) }} ({{ data.timezone }})
-        </p>
-        <div class="flex flex-wrap gap-1.5">
-          <UBadge
-            v-for="[name, a] in heartbeats"
-            :key="name"
-            :label="`${SERVICES[name] || name}: ${a === null ? 'no sign' : age(a)}`"
-            :icon="a !== null && a < 120 ? 'i-lucide-circle-check' : 'i-lucide-circle-alert'"
-            :color="a !== null && a < 120 ? 'success' : 'error'"
-            variant="subtle"
-            size="lg"
-          />
-          <UBadge
-            :label="data.auth.ok ? 'Twitch sign-in ok' : 'Twitch sign-in failed'"
-            :icon="data.auth.ok ? 'i-lucide-circle-check' : 'i-lucide-circle-alert'"
-            :color="data.auth.ok ? 'success' : 'error'"
-            variant="subtle"
-            size="lg"
-          />
-        </div>
+        <section id="services" class="scroll-mt-20 space-y-3">
+          <SectionTitle title="System health" icon="i-lucide-heart-pulse" />
+          <div class="flex flex-wrap gap-2">
+            <template v-for="[name, a] in heartbeats" :key="name">
+              <UButton v-if="(a === null || a >= 120) && isServiceIssue(name)" :label="`${SERVICES[name]}: needs attention`" icon="i-lucide-circle-alert" color="error" variant="soft" trailing-icon="i-lucide-arrow-up-right" @click="showHelp(name)" />
+              <UBadge v-else :label="`${SERVICES[name] || name}: ${a === null ? 'no sign' : age(a)}`" icon="i-lucide-circle-check" color="success" variant="subtle" size="lg" />
+            </template>
+            <UBadge v-if="data.auth.ok" label="Twitch connected" icon="i-lucide-circle-check" color="success" variant="subtle" size="lg" />
+            <UButton v-else to="/settings#connections" label="Reconnect Twitch" icon="i-lucide-circle-alert" color="error" variant="soft" trailing-icon="i-lucide-arrow-right" />
+          </div>
+        </section>
 
         <section>
           <SectionTitle title="Channels" icon="i-lucide-tv" />
@@ -184,43 +179,24 @@ function recorded() {
           </div>
         </section>
 
-        <div class="grid grid-cols-1 gap-6 lg:grid-cols-2">
-          <section>
-            <SectionTitle title="Chat spikes, last 24 h" icon="i-lucide-sparkles" />
-            <div v-if="spikeTotal" class="mb-2 flex h-2 overflow-hidden rounded-full bg-elevated">
-              <span
-                v-for="s in spikes"
-                :key="s.label"
-                :class="{ success: 'bg-success', info: 'bg-info', warning: 'bg-warning', error: 'bg-error', neutral: 'bg-(--ui-text-dimmed)' }[s.color]"
-                :style="{ width: `${(100 * s.n) / spikeTotal}%` }"
-              />
+        <div class="grid grid-cols-1 gap-4 lg:grid-cols-2">
+          <section class="space-y-3 rounded-xl border border-default bg-elevated/30 p-4">
+            <SectionTitle title="Chat spikes" icon="i-lucide-sparkles" />
+            <div class="flex justify-between gap-3 text-xs text-muted"><span>Last 24 hours</span><span class="tabular-nums">{{ spikeTotal }} detected</span></div>
+            <div class="flex h-2 overflow-hidden rounded-full bg-accented/40" role="img" :aria-label="`${spikeTotal} chat spikes: ${spikes.map(s => `${s.n} ${s.label}`).join(', ')}`">
+              <span v-for="s in spikes" :key="s.label" :class="{ success: 'bg-success', info: 'bg-info', warning: 'bg-warning', error: 'bg-error', neutral: 'bg-(--ui-text-dimmed)' }[s.color]" :style="{ width: `${(100 * s.n) / spikeTotal}%` }" />
             </div>
-            <div class="flex flex-wrap gap-1.5">
-              <UBadge v-for="s in spikes" :key="s.label" :label="`${s.label}: ${s.n}`" :color="s.color" variant="subtle" size="lg" />
-              <span v-if="!spikes.length" class="text-sm text-muted">none</span>
-            </div>
-            <p class="mt-2 text-xs text-muted">
-              Each spike is a moment chat got much faster than usual.
-              <template v-if="data.oldest_queued_age_s">
-                The oldest clip waiting to be made has waited {{ hoursMinutes(data.oldest_queued_age_s) }}.
-              </template>
-              <template v-else>
-                No clip is waiting to be made.
-              </template>
-            </p>
+            <div v-if="spikes.length" class="flex flex-wrap gap-1.5"><UBadge v-for="s in spikes" :key="s.label" :label="`${s.label}: ${s.n}`" :color="s.color" variant="subtle" size="sm" /></div>
+            <p class="text-xs text-muted">A spike is a moment chat got faster than usual. {{ data.oldest_queued_age_s ? `Oldest clip waiting: ${hoursMinutes(data.oldest_queued_age_s)}.` : 'No clip is waiting to be made.' }}</p>
           </section>
-          <section>
-            <SectionTitle title="Disk" icon="i-lucide-hard-drive" />
-            <div class="mb-1 flex justify-between text-xs text-muted">
-              <span>Recordings</span><span>{{ data.disk.raw_gb.toFixed(1) }} of {{ data.disk.raw_quota_gb }} GB</span>
-            </div>
-            <UProgress :model-value="Math.min(100, diskPct)" :color="diskPct > 90 ? 'warning' : 'primary'" />
-            <p class="mt-2 text-xs text-muted">
-              Media volume used: {{ data.disk.media_used_gb.toFixed(1) }} GB. Old recording pieces are deleted every 10 minutes
-              (see Clean-up in the events).
-            </p>
+          <section id="storage" class="scroll-mt-20 space-y-3 rounded-xl border border-default bg-elevated/30 p-4">
+            <SectionTitle title="Disk" icon="i-lucide-hard-drive"><UButton v-if="diskPct > 90" label="Resolve" color="warning" variant="soft" size="xs" @click="showHelp('storage')" /></SectionTitle>
+            <div class="flex justify-between gap-3 text-xs text-muted"><span>Recordings</span><span class="tabular-nums">{{ data.disk.raw_gb.toFixed(1) }} of {{ data.disk.raw_quota_gb }} GB</span></div>
+            <UProgress :model-value="Math.min(100, diskPct)" :color="diskPct > 90 ? 'warning' : 'primary'" size="sm" aria-label="Recording disk usage" />
+            <p class="text-xs text-muted">Media volume used: {{ data.disk.media_used_gb.toFixed(1) }} GB. Old recording pieces are deleted every 10 minutes (see Clean-up in the events).</p>
           </section>
         </div>
+        <HealthHelpModal v-model:open="helpOpen" :issue="issue" />
 
         <EventFeed ref="feed" :avatars="avatars" />
 

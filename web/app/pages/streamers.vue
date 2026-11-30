@@ -13,11 +13,11 @@ const { data, error, refresh, status } = await useFetch<Streamers>('/api/streame
 const busy = ref<string | null>(null)
 const adding = ref(false)
 
-// Today's "Get started" sends people here with ?add=1 to open the add sheet straight away.
+// Settings' "Get started" sends people here with ?add=1 to open the add sheet straight away.
 const route = useRoute()
 const router = useRouter()
 onMounted(() => {
-  if (route.query.add === undefined) return
+  if (route.query.add === undefined || !data.value?.setup.login) return
   adding.value = true
   router.replace({ query: { ...route.query, add: undefined } })
 })
@@ -162,8 +162,8 @@ function tone(s: Streamer) {
     <PageHeader title="Streamers" :subtitle="data ? `${data.used} of ${data.slots} recording slots in use` : ''">
       <template #right>
         <UButton icon="i-lucide-refresh-cw" color="neutral" variant="ghost" square :loading="status === 'pending'" aria-label="Refresh" @click="refresh()" />
-        <UButton icon="i-lucide-telescope" label="Find" color="neutral" variant="outline" to="/scout" />
-        <UButton v-if="data" icon="i-lucide-plus" label="Add" @click="adding = true" />
+        <UButton v-if="data?.setup.login" icon="i-lucide-telescope" label="Find" color="neutral" variant="outline" to="/scout" />
+        <UButton v-if="data?.setup.login" icon="i-lucide-plus" label="Add" @click="adding = true" />
       </template>
     </PageHeader>
     <PageBody>
@@ -190,9 +190,9 @@ function tone(s: Streamer) {
             </p>
             <p class="mx-auto mt-1 max-w-md text-sm text-muted">
               Adding a streamer checks their account on Twitch, which needs your own Twitch app and its login.
-              Today shows the steps.
+              Settings shows the steps.
             </p>
-            <UButton to="/" icon="i-lucide-list-checks" label="Show the steps" class="mt-4" />
+            <UButton to="/settings#connections" icon="i-lucide-list-checks" label="Open setup in Settings" class="mt-4" />
           </template>
         </div>
 
@@ -412,7 +412,7 @@ function tone(s: Streamer) {
           </p>
         </section>
 
-        <section>
+        <section v-if="data.learned.n_good || data.learned.n_bad">
           <SectionTitle title="What your feedback says" icon="i-lucide-brain" />
           <div class="space-y-3 rounded-xl border border-default bg-elevated/40 p-4 text-sm">
             <p class="text-muted">

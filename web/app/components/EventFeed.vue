@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import type { EventItem, EventsData, SpikeItem, Tone } from '~/utils/types'
-import { useMediaQuery } from '@vueuse/core'
+import { useMediaQuery, refDebounced } from '@vueuse/core'
 import { dayLabel } from '~/utils/text'
 
 // What happened lately, in plain words: one row per event, chat spikes and disk clean-ups one row
@@ -11,12 +11,30 @@ const props = defineProps<{ avatars?: Record<string, string> }>()
 const wide = useMediaQuery('(min-width: 1024px)')
 const group = ref('')
 const routine = ref(false)
+const tone = ref('')
+const login = ref('')
+const period = ref('all')
+const search = ref('')
+const debouncedSearch = refDebounced(search, 300)
+const periodItems = [{ label: 'All recent history', value: 'all' }, { label: 'Last 24 hours', value: '24h' }, { label: 'Last 7 days', value: '7d' }, { label: 'Last 30 days', value: '30d' }]
+const toneItems = [{ label: 'Any severity', value: '' }, { label: 'Success', value: 'success' }, { label: 'Information', value: 'info' }, { label: 'Warning', value: 'warning' }, { label: 'Error', value: 'error' }, { label: 'Routine / neutral', value: 'neutral' }]
+const groupItems = computed(() => [{ label: 'Any event type', value: '' }, ...(data.value?.groups ?? []).map(g => ({ label: g.label, value: g.key }))])
+const streamerItems = computed(() => [{ label: 'Any streamer', value: '' }, ...(data.value?.streamers ?? [])])
+const filters = computed(() => [
+  ...(group.value ? [{ key: 'group', label: groupItems.value.find(g => g.value === group.value)?.label ?? group.value, clear: () => { group.value = '' } }] : []),
+  ...(tone.value ? [{ key: 'tone', label: toneItems.find(t => t.value === tone.value)?.label ?? tone.value, clear: () => { tone.value = '' } }] : []),
+  ...(login.value ? [{ key: 'login', label: streamerItems.value.find(t => t.value === login.value)?.label ?? login.value, clear: () => { login.value = '' } }] : []),
+  ...(period.value !== 'all' ? [{ key: 'period', label: periodItems.find(t => t.value === period.value)!.label, clear: () => { period.value = 'all' } }] : []),
+  ...(search.value ? [{ key: 'search', label: `Search: ${search.value}`, clear: () => { search.value = '' } }] : []),
+  ...(routine.value ? [{ key: 'routine', label: 'Routine included', clear: () => { routine.value = false } }] : [])
+])
+function clearFilters() { for (const f of filters.value) f.clear() }
 const limit = ref(80)
-const query = computed(() => ({ group: group.value, routine: routine.value ? '1' : '0', limit: limit.value }))
+const query = computed(() => ({ group: group.value, routine: routine.value ? '1' : '0', tone: tone.value, login: login.value, period: period.value, search: debouncedSearch.value, limit: limit.value }))
 const { data, error, refresh, status } = useFetch<EventsData>('/api/events', { query, lazy: true })
 defineExpose({ refresh })
 
-watch([group, routine], () => {
+watch([group, routine, tone, login, period, debouncedSearch], () => {
   limit.value = 80
   openRow.value = null
 })
@@ -30,7 +48,6 @@ const days = computed(() => {
   }
   return out
 })
-const total24h = computed(() => (data.value?.groups ?? []).reduce((n, g) => n + g.n_24h, 0))
 const more = computed(() => (data.value?.items.length ?? 0) >= limit.value && limit.value < 300)
 
 const openRow = ref<number | null>(null)
@@ -72,30 +89,26 @@ function avatar(login: string) {
       <UButton label="What these mean" icon="i-lucide-book-open" size="xs" color="neutral" variant="ghost" @click="legend = true" />
     </SectionTitle>
 
-    <div class="mb-2 flex flex-wrap items-center gap-1.5">
-      <UButton
-        size="xs"
-        :variant="group === '' ? 'soft' : 'ghost'"
-        :color="group === '' ? 'primary' : 'neutral'"
-        :label="`All${total24h ? ` · ${total24h}` : ''}`"
-        @click="group = ''"
-      />
-      <UButton
-        v-for="g in data?.groups ?? []"
-        :key="g.key"
-        size="xs"
-        :icon="g.icon"
-        :variant="group === g.key ? 'soft' : 'ghost'"
-        :color="group === g.key ? 'primary' : 'neutral'"
-        :label="g.n_24h ? `${g.label} · ${g.n_24h}` : g.label"
-        @click="group = group === g.key ? '' : g.key"
-      />
-      <span class="flex-1" />
-      <USwitch v-model="routine" size="sm" :label="routine ? 'Routine shown' : `Show routine${data?.hidden_routine ? ` (${data.hidden_routine} hidden)` : ''}`" />
+    <div class="mb-3 flex flex-wrap items-center gap-2">
+      <UPopover :content="{ align: 'start' }">
+        <UButton icon="i-lucide-list-filter" :label="filters.length ? `Filters (${filters.length})` : 'Filters'" color="neutral" variant="outline" aria-label="Filter recent events" />
+        <template #content>
+          <div class="grid w-72 max-w-[calc(100vw-2rem)] gap-4 overflow-y-auto overscroll-contain p-4" style="max-height: min(70dvh, calc(var(--reka-popover-content-available-height, 100dvh) - 5rem))">
+            <p class="font-semibold">Filter recent events</p>
+            <UFormField label="Event type"><USelect v-model="group" :items="groupItems" aria-label="Event type" class="w-full" /></UFormField>
+            <UFormField label="Severity"><USelect v-model="tone" :items="toneItems" aria-label="Severity" class="w-full" /></UFormField>
+            <UFormField label="Streamer"><USelect v-model="login" :items="streamerItems" aria-label="Event streamer" class="w-full" /></UFormField>
+            <UFormField label="Time range"><USelect v-model="period" :items="periodItems" aria-label="Event time range" class="w-full" /></UFormField>
+            <UFormField label="Search"><UInput v-model="search" placeholder="Find an event" aria-label="Search events" class="w-full" /></UFormField>
+            <USwitch v-model="routine" label="Include routine checks" />
+            <UButton v-if="filters.length" label="Clear filters" color="neutral" variant="soft" @click="clearFilters" />
+          </div>
+        </template>
+      </UPopover>
+      <FilterChip v-for="f in filters" :key="f.key" :label="f.label" @remove="f.clear" />
+      <UButton v-if="filters.length > 1" label="Clear all" size="xs" variant="ghost" color="neutral" @click="clearFilters" />
     </div>
-    <p class="mb-2 text-xs text-dimmed">
-      Numbers next to each kind: rows in the last 24 h, not counting routine ones.
-    </p>
+    <p class="mb-3 text-xs text-dimmed">Newest events first. {{ data?.scan_limited ? 'Searching the most recent 1,500 matching raw events. Narrow the time range or streamer for older details.' : 'Routine checks are hidden unless included.' }}</p>
 
     <LoadError v-if="error" :message="error.message" @retry="refresh()" />
     <USkeleton v-else-if="!data" class="h-48 rounded-xl" />
@@ -104,7 +117,7 @@ function avatar(login: string) {
     </p>
     <div v-else class="space-y-4" :class="status === 'pending' && 'opacity-60'">
       <div v-for="d in days" :key="d.day">
-        <p class="sticky top-0 z-10 mb-1 bg-default/90 py-1 text-xs font-semibold uppercase tracking-wide text-muted backdrop-blur">
+        <p class="sticky top-[calc(3.5rem+env(safe-area-inset-top))] z-10 mb-1 bg-default/90 py-1 text-xs font-semibold uppercase tracking-wide text-muted backdrop-blur">
           {{ dayLabel(d.day) }}
         </p>
         <ol class="divide-y divide-default overflow-hidden rounded-xl border border-default">

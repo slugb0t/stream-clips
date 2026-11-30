@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { usePostView } from '~/composables/usePostView'
 import type { PostFilters, PostItem, PostsList } from '~/utils/types'
 import { errorText, filterQuery, filtersFrom } from '~/utils/text'
 
@@ -6,6 +7,10 @@ import { errorText, filterQuery, filtersFrom } from '~/utils/text'
 // browser, so a clip's Previous / Next follow the list you came from.
 const route = useRoute()
 const router = useRouter()
+const { preferred } = usePostView()
+if (import.meta.client && route.query.view !== 'grid' && preferred() === 'feed') {
+  await navigateTo({ path: '/feed', query: route.query }, { replace: true })
+}
 const filters = reactive<PostFilters>(filtersFrom(route.query, savedFilters()))
 const list = ref<PostsList | null>(null)
 const items = ref<PostItem[]>([])
@@ -59,12 +64,7 @@ function reset() {
   <div>
     <PageHeader title="Posts" :subtitle="list ? `${list.counts[filters.status] ?? items.length} clips` : ''">
       <template #right>
-        <!-- experimental: the same list one clip at a time, full screen -->
-        <UButton :to="{ path: '/feed', query: filterQuery(filters) }" icon="i-lucide-gallery-vertical-end" label="Feed" color="neutral" variant="soft" size="sm">
-          <template #trailing>
-            <UBadge label="new" color="primary" variant="subtle" size="sm" />
-          </template>
-        </UButton>
+        <PostViewSwitch current="grid" :filters="filters" />
         <UButton icon="i-lucide-refresh-cw" color="neutral" variant="ghost" square :loading="loading" aria-label="Refresh" @click="load()" />
       </template>
       <template #below>
@@ -109,7 +109,12 @@ function reset() {
       </div>
       <div v-else-if="!error" class="rounded-xl border border-dashed border-default p-8 text-center text-muted">
         <UIcon name="i-lucide-inbox" class="mx-auto mb-2 size-8" />
-        Nothing here.
+        <h2 class="font-display font-bold text-default">{{ custom ? 'No clips match these filters' : 'No drafts yet' }}</h2>
+        <p class="mx-auto mt-2 max-w-md text-sm">
+          {{ custom ? 'Try another status or streamer, or reset the filters.' : 'Drafts appear after a watched streamer goes live and automation creates your first clips. Check Settings for setup and automation controls.' }}
+        </p>
+        <UButton v-if="custom" label="Reset filters" icon="i-lucide-filter-x" class="mt-4" @click="reset" />
+        <UButton v-else to="/settings#connections" label="Open Settings" icon="i-lucide-settings" class="mt-4" />
       </div>
       <UButton
         v-if="list?.more"

@@ -83,7 +83,10 @@ const summary = computed(() => {
   const n = v.times.length
   const what = `${n} clip${n === 1 ? '' : 's'} a day, picked at ${v.pick_at}, go out on ${names(v.platforms)} at ${list(v.times)}`
   const last = v.last_decision ? `your last decision was ${ago(v.last_decision)}` : 'no decision from you yet'
-  if (v.mode === 'off') return 'Nothing posts by itself: only Publish now on a clip, or what you post by hand.'
+  if (v.mode === 'off') {
+    const scheduled = v.connected.filter(c => c.ready && v.modes[c.key] && v.modes[c.key] !== 'off').map(c => c.label)
+    return scheduled.length ? `Posting while away is off. ${scheduled.join(' and ')} still follow the publishing schedule set on the server.` : 'Nothing posts by itself: only Publish now on a clip, or what you post by hand.'
+  }
   if (v.mode === 'always') return `On: ${what}.`
   if (v.on) return `You count as away (${last}): ${what}. It stops at your next decision.`
   return `You're here (${last}). With no decision by ${dayTime(v.away_at)}, ${what}.`

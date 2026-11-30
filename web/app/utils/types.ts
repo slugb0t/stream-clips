@@ -183,7 +183,9 @@ export interface ResultGroup { name: string, clips: number, median_views: number
 export interface ResultPlatform { key: string, label: string, views: number | null, likes: number | null, comments: number | null, shares: number | null, reposts: number | null, saves: number | null, engagement: number, age_h: number, counted: boolean, hold: number | null, auto: boolean }
 export interface ResultClip { id: string, login: string, caption: string, posted_at: number | null, duration: number, category: string, score: number | null, views: number, best: string, platforms: ResultPlatform[], thumb: string | null }
 export interface DueClip { id: string, login: string, posted_at: number, platforms: string[], early: boolean, thumb: string | null }
+export interface ResultLibraryClip extends Omit<ResultClip, 'views'> { views: number | null, needs: string[] }
 export interface Results {
+  library?: { items: ResultLibraryClip[], total: number, page: number, pages: number, streamers: string[] }
   platforms: PlatformKey[]
   platform: string | null
   days: number | null
@@ -237,7 +239,8 @@ export interface Setup {
 export interface Today {
   day: string
   now: number
-  plan: { count: number, min: number, max: number, slots: string[], autopick_at: string, items: PlanItem[] }
+  plan: { count: number, min: number, max: number, goal_enabled: boolean, slots: string[], autopick_at: string, items: PlanItem[] }
+  automation: Automation
   autopost: Autopost
   counts: Record<string, number>
   clips_24h: number
@@ -269,6 +272,7 @@ export interface QueueItem {
   best_on: string
 }
 export interface Queue {
+  goal_enabled: boolean
   days: { day: string, label: string, items: QueueItem[] }[]
   done_7d: number
   min_per_day: number
@@ -321,11 +325,37 @@ export interface ConfigGroup {
   rows: { label: string, value: string, key: string }[]
 }
 
+export type ServerValue = number | string | string[]
+export interface ServerField { key: string, label: string, kind: 'integer' | 'number' | 'time' | 'tags' | 'times', min: number | null, max: number | null, unit: string, help: string, step: number, value: ServerValue, baseline: ServerValue, overridden: boolean }
+export interface ServerSettings { revision: string, timezone: string, quality: string[], cut_mode: string, groups: { title: string, icon: string, description: string, fields: ServerField[] }[] }
+export interface ServerChange { key: string, label: string, before: ServerValue, after: ServerValue, reset: boolean, timing: string }
 export interface SettingsData {
+  server?: ServerSettings
+  setup: Setup
+  connections: { key: string, label: string, configured: boolean, enabled: boolean, use: string }[]
+  automation: Automation
+  goal: PostingGoal
   autopost: Autopost
   style: { used: number, items: StyleNote[] }
   config: ConfigGroup[]
   config_path: string
+}
+
+export interface Automation {
+  enabled: boolean
+  recording: boolean
+  processing: boolean
+  drafting: boolean
+  publishing: boolean
+  discovery: boolean
+}
+
+export interface PostingGoal {
+  enabled: boolean
+  min: number
+  max: number
+  autopick: boolean
+  limit: number
 }
 
 export interface Streamer {
@@ -484,6 +514,8 @@ export interface EventItem {
   logins?: { login: string, who: string, n: number }[]
 }
 export interface EventsData {
+  streamers?: { value: string, label: string }[]
+  scan_limited?: boolean
   items: EventItem[]
   groups: { key: string, label: string, icon: string, n_24h: number }[]
   tones: { key: Tone, label: string }[]
@@ -592,12 +624,14 @@ export interface RemovalPreview {
 }
 
 /** One streamer on the Find streamers page (scout.py), suggested or watched. */
+export interface ScoutScorePart { key: string, label: string, weight: number, value: number, points: number }
 export interface ScoutCard {
   login: string
   name: string
   image: string
   type: string
   score: number
+  score_parts?: ScoutScorePart[]
   hours: number
   days: number
   viewers: number
@@ -624,6 +658,8 @@ export interface ScoutCategory {
 }
 
 export interface Scout {
+  score_model: { key: string, label: string, weight: number }[]
+  score_cohort: number
   /** the tab shown: one of scouted */
   category: string | null
   /** its first look at Twitch's top clips has not run yet */

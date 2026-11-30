@@ -3,7 +3,7 @@ import type { LoginFlow, Setup } from '~/utils/types'
 import { inline } from '~/utils/markdown'
 import { codeTimeLeft, errorText } from '~/utils/text'
 
-// The first steps of a new install, shown on Today until they are done. Step 1 is the owner's own
+// The first steps of a new install, shown in Settings until they are done. Step 1 is the owner's own
 // Twitch developer app and its login, since every Twitch check (live status, chat, adding a
 // streamer) runs on it. The Client ID is pasted here and the login approved on Twitch, so nothing
 // is typed on the server. Step 2 is the first streamers.
@@ -17,8 +17,8 @@ const doneCount = computed(() => Number(twitchDone.value) + Number(streamersDone
 // twitch.client_id in clips.toml wins; otherwise the owner pastes one (kept from the last login)
 const fromConfig = computed(() => props.setup.client_id_source === 'config')
 const clientId = ref(fromConfig.value ? '' : props.setup.client_id)
-// Only the first value comes from Today: after that this card asks the server itself, so an older
-// Today answer never hides a code that is waiting for approval.
+// Only the first value comes from Settings: after that this card asks the server itself, so an older
+// Settings answer never hides a code that is waiting for approval.
 const flow = ref<LoginFlow>(props.setup.login_flow)
 const pending = computed(() => flow.value.state === 'pending')
 // Twitch took the Client ID once it gave a code, so the app step is done from then on
@@ -56,7 +56,7 @@ async function check() {
   }
 }
 
-// While the code waits for approval, ask every 3 seconds. Once approved, Today reloads and ticks
+// While the code waits for approval, ask every 3 seconds. Once approved, Settings reloads and ticks
 // the step off.
 let timer: ReturnType<typeof setInterval> | undefined
 watch(pending, (p) => {
@@ -95,7 +95,7 @@ onBeforeUnmount(() => clearInterval(timer))
                 Done: the recorder is logged in to Twitch.
               </template>
               <template v-else>
-                Every Twitch check (who is live, chat, adding a streamer) runs on your own Twitch developer app and your Twitch login.
+                Use your own Twitch app and login to check who is live, read chat, and find streamers.
               </template>
             </p>
           </div>
@@ -104,7 +104,9 @@ onBeforeUnmount(() => clearInterval(timer))
             <li class="flex gap-2.5">
               <UIcon :name="appDone ? 'i-lucide-circle-check' : 'i-lucide-circle'" class="mt-0.5 size-4 flex-none" :class="appDone ? 'text-success' : 'text-dimmed'" />
               <div class="min-w-0 flex-1 space-y-2">
-                <p>
+                <details class="space-y-2">
+                <summary class="cursor-pointer font-semibold">Need to register a Twitch app?</summary>
+                <p class="mt-2">
                   <b>Register an app</b> in the Twitch developer console: Client Type <b>Public</b>, OAuth Redirect URL
                   <code class="rounded bg-elevated px-1 py-0.5 font-mono text-[0.85em]">https://localhost</code>
                   (the form needs one; it is not used). Copy its <b>Client ID</b>.
@@ -119,6 +121,7 @@ onBeforeUnmount(() => clearInterval(timer))
                   variant="outline"
                   size="sm"
                 />
+                </details>
               </div>
             </li>
             <li class="flex gap-2.5">
@@ -203,12 +206,12 @@ onBeforeUnmount(() => clearInterval(timer))
                 Done: {{ setup.streamers }} streamer{{ setup.streamers === 1 ? '' : 's' }} watched.
               </template>
               <template v-else>
-                Type a Twitch login and pick the categories to record them in, or let Find streamers suggest some.
-                <span v-if="!twitchDone">Needs step 1: adding checks the account on Twitch.</span>
+                <template v-if="twitchDone">Choose streamers and the categories to record them in.</template>
+                <template v-else>Connect Twitch first, then choose your streamers.</template>
               </template>
             </p>
           </div>
-          <div v-if="!streamersDone" class="flex flex-wrap gap-2">
+          <div v-if="!streamersDone && twitchDone" class="flex flex-wrap gap-2">
             <UButton :to="{ path: '/streamers', query: { add: '1' } }" icon="i-lucide-plus" label="Add a streamer" size="sm" :disabled="!twitchDone" />
             <UButton to="/scout" icon="i-lucide-telescope" label="Find streamers" color="neutral" variant="outline" size="sm" :disabled="!twitchDone" />
           </div>
@@ -217,7 +220,9 @@ onBeforeUnmount(() => clearInterval(timer))
     </ol>
 
     <p class="border-t border-primary/20 px-4 py-3 text-xs text-muted">
-      Then, when a streamer goes live in one of their categories, it records and clips show up in <b>Drafts to review</b>.
+      With automation and recording on, an eligible live streamer starts recording automatically.
+      Manage each stage under <a href="#automation" class="text-primary underline">Automation</a> below.
+      Finished clips appear in <b>Posts</b>.
     </p>
   </section>
 </template>

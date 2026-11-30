@@ -145,7 +145,7 @@ onMounted(() => {
         :disabled="isPicked(c)"
         @click="add(c)"
       >
-        <img v-if="c.box_art" :src="c.box_art" alt="" loading="lazy" class="h-8 w-6 shrink-0 rounded-sm bg-accented/50 object-cover" referrerpolicy="no-referrer">
+        <span class="grid h-8 w-6 shrink-0 place-items-center overflow-hidden rounded-sm bg-accented/50"><img v-if="c.box_art" :src="c.box_art" alt="" loading="lazy" class="size-full object-cover" referrerpolicy="no-referrer"><UIcon v-else name="i-lucide-gamepad-2" class="size-4 text-muted" /></span>
         <span class="min-w-0 flex-1 truncate">{{ c.name }}</span>
         <UIcon :name="isPicked(c) ? 'i-lucide-check' : 'i-lucide-plus'" class="size-4 shrink-0 text-primary" />
       </button>
@@ -165,13 +165,13 @@ onMounted(() => {
             v-for="c in topShown"
             :key="c.id"
             type="button"
-            class="group min-w-0 text-left"
+            class="group flex min-w-0 flex-col self-start text-left"
             :aria-pressed="isPicked(c)"
             :title="isPicked(c) ? (picked.length > 1 ? `Remove ${c.name}` : `${c.name} (at least one stays picked)`) : `Add ${c.name}`"
             @click="isPicked(c) ? drop(c) : add(c)"
           >
             <span
-              class="relative block overflow-hidden rounded-lg ring-2 transition"
+              class="relative block w-full overflow-hidden rounded-lg ring-2 transition"
               :class="isPicked(c) ? 'ring-primary' : 'ring-transparent group-hover:ring-accented'"
             >
               <img
@@ -185,7 +185,7 @@ onMounted(() => {
                 <UIcon name="i-lucide-check" class="size-4" />
               </span>
             </span>
-            <span class="mt-1 line-clamp-2 block text-xs font-medium leading-tight" :class="isPicked(c) ? 'text-primary' : ''">{{ c.name }}</span>
+            <span class="mt-1 line-clamp-2 min-h-8 text-xs font-medium leading-4" :class="isPicked(c) ? 'text-primary' : ''">{{ c.name }}</span>
           </button>
         </template>
         <template v-else>

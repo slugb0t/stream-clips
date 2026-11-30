@@ -1,13 +1,32 @@
 <script setup lang="ts">
-import type { ResultClip, ResultGroup, Results } from '~/utils/types'
+import type { ResultLibraryClip, ResultGroup, Results } from '~/utils/types'
+import { refDebounced } from '@vueuse/core'
 import { ago, compact } from '~/utils/text'
 
 // How posted clips did: per platform, which kinds of clips do well, the best and worst, and
 // what still needs its numbers. Numbers are added on each clip's page.
-const days = ref('30')
-const platform = ref('all')
-const query = computed(() => ({ days: days.value, platform: platform.value === 'all' ? '' : platform.value }))
+const route = useRoute()
+const days = ref(['7', '30', 'all'].includes(String(route.query.days)) ? String(route.query.days) : '30')
+const platform = ref(typeof route.query.platform === 'string' ? route.query.platform : 'all')
+const kind = ref('all')
+const login = ref('')
+const search = ref('')
+const sort = ref('newest')
+const page = ref(1)
+const debouncedSearch = refDebounced(search, 300)
+const query = computed(() => ({ days: days.value, platform: platform.value === 'all' ? '' : platform.value, library: '1', kind: kind.value, login: login.value, search: debouncedSearch.value, sort: sort.value, page: page.value }))
 const { data, error, refresh, status } = await useFetch<Results>('/api/results', { query })
+watch([days, platform, kind, login, debouncedSearch, sort], () => { page.value = 1 })
+const KINDS = [{ label: 'Every clip', value: 'all' }, { label: 'Needs numbers', value: 'needs' }, { label: 'Best results', value: 'best' }, { label: 'Worst results', value: 'worst' }]
+const kindItems = [...KINDS, { label: 'With numbers', value: 'numbers' }, { label: 'Settled numbers', value: 'settled' }, { label: 'Early numbers', value: 'early' }]
+const sortItems = [{ label: 'Newest first', value: 'newest' }, { label: 'Oldest first', value: 'oldest' }, { label: 'Most views', value: 'views_desc' }, { label: 'Fewest views', value: 'views_asc' }, { label: 'Highest result score', value: 'score_desc' }, { label: 'Lowest result score', value: 'score_asc' }, { label: 'Highest engagement', value: 'engagement' }]
+const streamerItems = computed(() => [{ label: 'Any streamer', value: '' }, ...(data.value?.library?.streamers ?? []).map(value => ({ label: value, value }))])
+const activeFilters = computed(() => [
+  ...(kind.value !== 'all' ? [{ key: 'kind', label: kindItems.find(k => k.value === kind.value)?.label ?? kind.value, clear: () => { kind.value = 'all' } }] : []),
+  ...(login.value ? [{ key: 'login', label: login.value, clear: () => { login.value = '' } }] : []),
+  ...(search.value ? [{ key: 'search', label: `Search: ${search.value}`, clear: () => { search.value = '' } }] : [])
+])
+const librarySort = computed({ get: () => kind.value === 'best' ? 'score_desc' : kind.value === 'worst' ? 'score_asc' : sort.value, set: value => { if (kind.value === 'best' || kind.value === 'worst') kind.value = 'settled'; sort.value = value } })
 
 const DAYS = [{ label: '7 days', value: '7' }, { label: '30 days', value: '30' }, { label: 'All', value: 'all' }]
 const platformItems = computed(() => [{ label: 'All platforms', value: 'all' }, ...(data.value?.platforms ?? []).map(p => ({ label: p.label, value: p.key }))])
@@ -28,101 +47,29 @@ function barWidth(rows: ResultGroup[], r: ResultGroup) {
 function lift(r: ResultGroup) {
   return r.lift === null ? '' : `${r.lift.toFixed(1)}x typical`
 }
-function platformsLine(c: ResultClip) {
-  return c.platforms.map(p => `${p.label} ${compact(p.views)}${p.hold !== null ? `, watched ${p.hold}%` : ''}`).join(' · ')
+function platformsLine(c: ResultLibraryClip) {
+  return c.platforms.map(p => `${p.label}: ${p.views === null ? 'no views yet' : compact(p.views)} views`).join(' / ')
 }
-const label = (key: string) => data.value?.platforms.find(p => p.key === key)?.label ?? key
-const empty = computed(() => !!data.value && !data.value.clips)
+const label = (key: string) => key === 'manual' ? 'manual post' : data.value?.platforms.find(p => p.key === key)?.label ?? key
 </script>
 
 <template>
   <div>
-    <PageHeader title="Results" subtitle="How posted clips did">
-      <template #right>
-        <UButton icon="i-lucide-refresh-cw" color="neutral" variant="ghost" square :loading="status === 'pending'" aria-label="Refresh" @click="refresh()" />
-      </template>
+    <PageHeader title="Results" subtitle="Find what works, compare platforms, and track every posted clip">
+      <template #right><UButton icon="i-lucide-refresh-cw" color="neutral" variant="ghost" square :loading="status === 'pending'" aria-label="Refresh" @click="refresh()" /></template>
     </PageHeader>
     <PageBody>
-      <div class="flex flex-wrap items-center gap-2">
-        <UTabs v-model="days" :items="DAYS" :content="false" size="sm" class="min-w-0" />
-        <USelect v-model="platform" :items="platformItems" class="w-44 max-w-full" />
-      </div>
-
+      <div class="flex flex-wrap items-center gap-2"><UTabs v-model="days" :items="DAYS" :content="false" size="sm" class="min-w-0" /><USelect v-model="platform" :items="platformItems" aria-label="Results platform" class="w-44 max-w-full" /></div>
       <LoadError v-if="error" :message="error.message" @retry="refresh()" />
       <template v-else-if="data">
-        <UAlert
-          v-if="data.steering.active"
-          color="success"
-          variant="subtle"
-          icon="i-lucide-target"
-          title="Results steer clip making"
-          :description="`${data.steering.counted} posted clips have settled numbers. They shape each streamer's clip budget, recording time and ranking, and the caption model sees what did best and worst.`"
-        />
-        <UAlert
-          v-else
-          color="info"
-          variant="subtle"
-          icon="i-lucide-target"
-          :title="`${data.steering.counted} of ${data.steering.min} clips needed`"
-          :description="`Once ${data.steering.min} posted clips have numbers from at least ${Math.round(data.steering.min_age_h / 24)} days after posting, results start to steer clip budgets, ranking and captions.`"
-        />
-
-        <section v-if="data.due.length">
-          <SectionTitle title="Add how it did" icon="i-lucide-bell">
-            <UBadge :label="String(data.due.length)" color="primary" variant="subtle" />
-          </SectionTitle>
-          <p v-if="data.auto_platforms.length" class="text-xs text-muted">
-            {{ data.auto_platforms.map(label).join(' and ') }} numbers come in from Meta by themselves; only clips posted elsewhere by hand are listed.
-          </p>
-          <div class="divide-y divide-default overflow-hidden rounded-xl border border-default">
-            <NuxtLink
-              v-for="d in data.due"
-              :key="d.id"
-              :to="`/p/${encodeURIComponent(d.id)}?stats=1`"
-              class="flex items-center gap-3 px-3 py-2 hover:bg-elevated"
-            >
-              <img v-if="d.thumb" :src="d.thumb" alt="" class="h-14 w-8 shrink-0 rounded object-cover">
-              <div class="min-w-0 flex-1">
-                <p class="truncate font-medium">{{ d.login }}</p>
-                <p class="truncate text-xs text-muted">
-                  Posted {{ ago(d.posted_at) }}<span v-if="d.platforms.length"> · needs {{ d.platforms.map(label).join(', ') }} numbers</span>
-                  <span v-if="d.early"> · only early numbers so far</span>
-                </p>
-              </div>
-              <UIcon name="i-lucide-chevron-right" class="size-4 shrink-0 text-muted" />
-            </NuxtLink>
-          </div>
-        </section>
-
-        <div v-if="empty" class="rounded-xl border border-dashed border-default p-6 text-center text-sm text-muted">
-          No numbers yet. Open a posted clip (Posts, Posted tab) and press <b>Add numbers</b>: pick screenshots of the post or type the numbers.
-        </div>
-
-        <template v-else>
-          <div class="grid grid-cols-2 gap-3 lg:grid-cols-4">
-            <div v-for="t in data.tiles" :key="t.key" class="rounded-xl border border-default bg-elevated/60 p-3">
-              <div class="text-xs font-medium text-muted">
-                {{ t.label }}
-              </div>
-              <div class="mt-1 font-display text-2xl font-extrabold">
-                {{ compact(t.views) }}
-              </div>
-              <div class="text-xs text-muted">
-                views on {{ t.clips }} clip{{ t.clips === 1 ? '' : 's' }}, typical {{ compact(t.median_views) }}
-              </div>
-              <div class="text-xs text-muted">
-                {{ t.engagement.toFixed(1) }}% engaged<span v-if="t.compared"> · most views on {{ t.best }} of {{ t.compared }}</span>
-              </div>
-            </div>
-          </div>
-
-          <section v-if="groups.length">
+<section>
             <SectionTitle title="What works" icon="i-lucide-sparkles" />
             <p class="mb-3 text-xs text-muted">
               Typical views per clip, against all {{ data.counted }} clips with settled numbers ({{ compact(data.overall_median_views) }}).
               Clips younger than {{ Math.round(data.steering.min_age_h / 24) }} days are left out here. Fewer than 3 clips is too few to tell.
             </p>
-            <div class="grid grid-cols-1 gap-3 lg:grid-cols-2">
+            <p v-if="!groups.length" class="rounded-xl border border-dashed border-default p-5 text-sm text-muted">Patterns will appear once posted clips have settled numbers. Add numbers below or let connected platforms sync them.</p>
+            <div v-else class="grid grid-cols-1 gap-3 lg:grid-cols-2">
               <div v-for="g in groups" :key="g.key" class="rounded-xl border border-default bg-elevated/40 p-3">
                 <p class="mb-2 flex items-center gap-1.5 text-sm font-semibold">
                   <UIcon :name="g.icon" class="size-4 text-muted" />
@@ -151,38 +98,31 @@ const empty = computed(() => !!data.value && !data.value.clips)
               </div>
             </div>
           </section>
-
-          <section v-for="part in [{ key: 'top', title: 'Did best', icon: 'i-lucide-trophy', rows: data.top }, { key: 'bottom', title: 'Did worst', icon: 'i-lucide-thumbs-down', rows: data.bottom }, { key: 'recent', title: 'Every posted clip with numbers', icon: 'i-lucide-list', rows: data.recent }]" :key="part.key">
-            <template v-if="part.rows.length">
-              <SectionTitle :title="part.title" :icon="part.icon" />
-              <div class="divide-y divide-default overflow-hidden rounded-xl border border-default">
-                <NuxtLink
-                  v-for="c in part.rows"
-                  :key="c.id"
-                  :to="`/p/${encodeURIComponent(c.id)}`"
-                  class="flex items-center gap-3 px-3 py-2 hover:bg-elevated"
-                >
-                  <img v-if="c.thumb" :src="c.thumb" alt="" class="h-14 w-8 shrink-0 rounded object-cover">
-                  <div class="min-w-0 flex-1">
-                    <p class="flex items-baseline gap-2">
-                      <span class="truncate font-medium">{{ c.login }}</span>
-                      <span class="shrink-0 font-display font-bold">{{ compact(c.views) }}</span>
-                      <span class="shrink-0 text-xs text-muted">views</span>
-                    </p>
-                    <p class="truncate text-xs text-muted">
-                      {{ c.caption || c.category }}
-                    </p>
-                    <p class="truncate text-xs text-muted">
-                      {{ platformsLine(c) }}<span v-if="c.score !== null"> · result {{ c.score }} of 100</span>
-                      <span v-if="c.platforms.some(p => !p.counted)"> · early</span>
-                    </p>
-                  </div>
-                </NuxtLink>
-              </div>
-            </template>
-          </section>
-        </template>
+        <UAlert :color="data.steering.active ? 'success' : 'info'" variant="subtle" icon="i-lucide-target" :title="data.steering.active ? 'Your results steer clip selection' : `${data.steering.counted} of ${data.steering.min} clips needed to steer selection`" :description="`Settled results shape clip budgets, ranking, and caption examples. Numbers need to be at least ${Math.round(data.steering.min_age_h / 24)} days after posting to count.`" />
+        <ResultAccountAnalytics :tiles="data.tiles" />
+        <section id="clip-results" class="scroll-mt-20 space-y-3">
+          <SectionTitle title="Add how it did" icon="i-lucide-chart-no-axes-combined"><UBadge :label="`${data.library?.total ?? 0} clips`" color="neutral" variant="subtle" /></SectionTitle>
+          <p class="text-xs text-muted">All clip results in one place. Best and worst compare settled result scores, normalized within each platform. Missing numbers sort last.</p>
+          <p v-if="data.auto_platforms.length" class="text-xs text-muted">{{ data.auto_platforms.map(label).join(' and ') }} numbers sync automatically. Use Add numbers for manually tracked posts.</p>
+          <div class="flex flex-wrap gap-2"><UButton v-for="k in KINDS" :key="k.value" :label="k.label" :variant="kind === k.value ? 'soft' : 'ghost'" :color="kind === k.value ? 'primary' : 'neutral'" size="sm" @click="kind = k.value" /></div>
+          <div class="flex flex-wrap gap-2">
+            <UInput v-model="search" icon="i-lucide-search" placeholder="Search clips or streamers" aria-label="Search clip results" class="min-w-0 flex-1" />
+            <UPopover :content="{ align: 'end' }"><UButton icon="i-lucide-list-filter" label="Filters" color="neutral" variant="outline" aria-label="Filter clip results" /><template #content><div class="grid w-72 max-w-[calc(100vw-2rem)] gap-4 overflow-y-auto overscroll-contain p-4" style="max-height: min(70dvh, calc(var(--reka-popover-content-available-height, 100dvh) - 5rem))"><UFormField label="Numbers"><USelect v-model="kind" :items="kindItems" aria-label="Clip number status" class="w-full" /></UFormField><UFormField label="Streamer"><USelect v-model="login" :items="streamerItems" aria-label="Results streamer" class="w-full" /></UFormField></div></template></UPopover>
+            <USelect v-model="librarySort" :items="sortItems" aria-label="Sort clip results" class="w-48 max-w-full" />
+          </div>
+          <div v-if="activeFilters.length" class="flex flex-wrap gap-2"><FilterChip v-for="f in activeFilters" :key="f.key" :label="f.label" @remove="f.clear" /></div>
+          <div v-if="data.library?.items.length" class="divide-y divide-default overflow-hidden rounded-xl border border-default" :class="status === 'pending' && 'opacity-60'">
+            <NuxtLink v-for="c in data.library.items" :key="c.id" :to="`/p/${encodeURIComponent(c.id)}${c.needs.length ? '?stats=1' : ''}`" class="flex items-center gap-3 p-3 hover:bg-elevated">
+              <img v-if="c.thumb" :src="c.thumb" alt="" class="h-16 w-10 shrink-0 rounded object-cover"><span v-else class="grid h-16 w-10 shrink-0 place-items-center rounded bg-elevated"><UIcon name="i-lucide-film" class="size-4 text-dimmed" /></span>
+              <div class="min-w-0 flex-1"><p class="truncate text-sm font-semibold">{{ c.login }}</p><p class="truncate text-xs text-muted">{{ c.caption || c.category || 'Posted clip' }}</p><p class="truncate text-xs text-muted">{{ platformsLine(c) || `Needs ${c.needs.map(label).join(', ')} numbers` }}</p><p class="text-xs text-dimmed">{{ c.posted_at ? ago(c.posted_at) : 'Posting date unavailable' }}<span v-if="c.score !== null"> / Result {{ c.score }}/100</span><span v-if="c.platforms.length && !c.platforms.some(p => p.counted)"> / Early</span></p></div>
+              <div class="flex shrink-0 flex-col items-end gap-1"><span class="font-display text-lg font-extrabold tabular-nums">{{ c.views === null ? 'Pending' : compact(c.views) }}</span><span v-if="c.views !== null" class="text-xs text-muted">views</span><UBadge v-if="c.needs.length" label="Add numbers" color="primary" variant="subtle" size="sm" /></div>
+            </NuxtLink>
+          </div>
+          <p v-else class="rounded-xl border border-dashed border-default p-6 text-center text-sm text-muted">{{ activeFilters.length ? 'No clips match these filters. Remove a filter to see more.' : 'Posted clips appear here when numbers are available or ready to add.' }}</p>
+          <div v-if="data.library && data.library.pages > 1" class="flex items-center justify-between gap-3"><UButton label="Previous" icon="i-lucide-chevron-left" color="neutral" variant="outline" :disabled="data.library.page <= 1" @click="page = data!.library!.page - 1" /><span class="text-xs text-muted">Page {{ data.library.page }} of {{ data.library.pages }}</span><UButton label="Next" trailing-icon="i-lucide-chevron-right" color="neutral" variant="outline" :disabled="data.library.page >= data.library.pages" @click="page = data!.library!.page + 1" /></div>
+        </section>
       </template>
+      <USkeleton v-else class="h-64 rounded-xl" />
     </PageBody>
   </div>
 </template>

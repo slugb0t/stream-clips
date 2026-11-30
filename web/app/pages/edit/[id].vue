@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { usePlaybackBoost } from '~/composables/usePlaybackBoost'
 import type { ClipEdit, ClipEditResult, ClipTimeline } from '~/utils/types'
 import type { Part } from '~/utils/edit'
 import { clock, deletePart, isKept, keptLength, merged, moveEdge, partAt, restoreGap, sameParts, skipTo, splitAt, toEdited, toSource } from '~/utils/edit'
@@ -31,6 +32,8 @@ const sel = ref<number | null>(null) // the selected part
 const gapSel = ref<number | null>(null) // the cut-out mark tapped: after parts[i]
 
 const vid = ref<HTMLVideoElement | null>(null)
+const playback = usePlaybackBoost(vid)
+const { boosting } = playback
 const timeline = ref<{ zoomBy: (f: number) => void } | null>(null)
 const now = ref(0)
 const playing = ref(false)
@@ -430,16 +433,21 @@ const TOOL = 'size-11 justify-center'
                 :src="ed.base_url"
                 playsinline
                 preload="auto"
-                class="size-full rounded-2xl bg-black object-contain shadow-lg shadow-black/40"
+                class="size-full select-none rounded-2xl bg-black object-contain shadow-lg shadow-black/40 [-webkit-touch-callout:none]"
                 @click="toggle"
+                @pointerdown="playback.onPointerDown"
+                @click.capture="playback.onClickCapture"
+                @contextmenu="playback.onContextMenu"
                 @play="playing = true"
                 @pause="playing = false"
                 @loadedmetadata="seek(now)"
               />
+              <PlaybackBoostIndicator :active="boosting" />
               <div v-if="previewOther" class="pointer-events-none absolute inset-x-2 bottom-2 rounded-md bg-black/70 px-2 py-1 text-center text-xs text-white">
                 The preview shows the current layout. Saving renders it as {{ layoutLabel }}.
               </div>
             </div>
+            <p class="mt-2 text-center text-xs text-muted">Hold <kbd class="font-semibold">2</kbd> or press and hold video for 2× speed.</p>
           </div>
 
           <!-- the timeline and the rest of the edit -->

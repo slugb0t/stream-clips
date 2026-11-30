@@ -1,10 +1,11 @@
 <script setup lang="ts">
+import { usePlaybackBoost } from '~/composables/usePlaybackBoost'
 import { useEventListener, useMediaQuery } from '@vueuse/core'
 import type { PostActionResult, PostDetail, PostFilters, PostItem, PostsList } from '~/utils/types'
 import { ago, errorText, filterQuery, filtersFrom, withDownload } from '~/utils/text'
 import { decisions, formFields, formFrom, nextOffset, type Decision, type FeedForm } from '~/utils/feed'
 
-// Experimental: the Posts list as a full screen feed, one clip at a time. Scroll or swipe up for
+// The Posts list as a full screen feed, one clip at a time. Scroll or swipe up for
 // the next; Approve and Reject on the right; caption, chat and details in a sheet. Same list,
 // filters and actions as Posts and the clip page, which stay as they are to compare.
 definePageMeta({ layout: false })
@@ -68,7 +69,9 @@ function go(i: number) {
 const near = (i: number) => Math.abs(i - active.value) <= NEAR
 
 // -- video --------------------------------------------------------------------------------------
-const videos = new Map<string, HTMLVideoElement>()
+const videos = shallowReactive(new Map<string, HTMLVideoElement>())
+const playback = usePlaybackBoost(() => videos.get(current.value?.id ?? ''))
+const { boosting } = playback
 function setVideo(id: string, el: unknown) {
   if (el instanceof HTMLVideoElement) videos.set(id, el)
   else videos.delete(id)
@@ -224,6 +227,7 @@ async function share(it: PostItem) {
 
 // -- filters ------------------------------------------------------------------------------------
 const filterOpen = ref(false)
+watch([sheetOpen, filterOpen], () => playback.reset())
 const TABS = [
   { key: 'review', label: 'To review' }, { key: 'held', label: 'Held back' }, { key: 'approved', label: 'Approved' }, { key: 'auto_picked', label: 'Auto-picked' },
   { key: 'posted', label: 'Posted' }, { key: 'rejected', label: 'Rejected' }, { key: 'undrafted', label: 'No draft yet' }, { key: 'all', label: 'All' }
@@ -327,7 +331,15 @@ const STATUS_COLOR: Record<string, string> = { approved: 'bg-success', auto_pick
           <img v-else :src="it.thumb_url" alt="" loading="lazy" class="size-full object-contain" :class="it.video_deleted ? 'opacity-50' : ''">
 
           <!-- tap anywhere on the video: pause or play (space on a computer) -->
-          <div class="absolute inset-0" aria-hidden="true" @click="togglePlay" />
+          <div
+            class="absolute inset-0 select-none [-webkit-touch-callout:none]"
+            aria-hidden="true"
+            @pointerdown="playback.onPointerDown"
+            @click.capture="playback.onClickCapture"
+            @contextmenu="playback.onContextMenu"
+            @click="togglePlay"
+          />
+          <PlaybackBoostIndicator v-if="i === active" :active="boosting" style="top: 9rem" />
           <div class="pointer-events-none absolute inset-x-0 top-0 h-28 bg-gradient-to-b from-black/60 to-transparent" />
           <div class="pointer-events-none absolute inset-x-0 bottom-0 h-64 bg-gradient-to-t from-black/85 via-black/40 to-transparent" />
           <UIcon
@@ -467,56 +479,33 @@ const STATUS_COLOR: Record<string, string> = { approved: 'bg-success', auto_pick
       </template>
     </div>
 
-    <!-- top bar: back to the grid, which list, sound -->
-    <div class="pointer-events-none absolute inset-x-0 top-0 flex items-center gap-2 px-3 pt-[calc(0.5rem+env(safe-area-inset-top))] lg:px-6 lg:pt-4">
-      <UButton
-        :to="{ path: '/posts', query: filterQuery(filters) }"
-        icon="i-lucide-layout-grid"
-        aria-label="Back to the grid"
-        color="neutral"
-        variant="ghost"
-        class="pointer-events-auto text-white hover:bg-white/15"
-      />
-      <div class="flex flex-1 justify-center">
-        <button
-          type="button"
-          class="pointer-events-auto flex items-center gap-1.5 rounded-full bg-black/40 px-3.5 py-1.5 text-sm font-semibold backdrop-blur-md"
-          @click="filterOpen = true"
-        >
-          {{ tabLabel }}<span v-if="filters.channel" class="font-normal text-white/75">· {{ filters.channel }}</span>
-          <span v-if="items.length" class="font-normal text-white/75">· {{ Math.min(active + 1, items.length) }}/{{ total }}</span>
-          <UIcon name="i-lucide-chevron-down" class="size-4" />
+    <!-- Shared view switch and filters remain reachable on both screen sizes. -->
+    <div class="pointer-events-none absolute inset-x-0 top-0 space-y-2 px-3 pt-[calc(0.5rem+env(safe-area-inset-top))] lg:px-6 lg:pt-4">
+      <div class="flex items-center gap-2">
+        <UButton to="/" icon="i-lucide-house" aria-label="Back to Today" color="neutral" variant="ghost" class="pointer-events-auto text-white hover:bg-white/15" />
+        <PostViewSwitch current="feed" :filters="filters" inverted />
+        <UButton :icon="muted ? 'i-lucide-volume-x' : 'i-lucide-volume-2'" :aria-label="muted ? 'Turn sound on' : 'Mute'" color="neutral" variant="ghost" class="pointer-events-auto ml-auto text-white hover:bg-white/15" @click="toggleMute" />
+      </div>
+      <div class="flex justify-center">
+        <button type="button" class="pointer-events-auto flex max-w-full items-center gap-1.5 rounded-full bg-black/60 px-3.5 py-1.5 text-sm font-semibold backdrop-blur-md" @click="filterOpen = true">
+          <span class="truncate">{{ tabLabel }}<span v-if="filters.channel" class="font-normal text-white/75"> - {{ filters.channel }}</span></span>
+          <span v-if="items.length" class="shrink-0 font-normal text-white/75">{{ Math.min(active + 1, items.length) }}/{{ total }}</span>
+          <UIcon name="i-lucide-chevron-down" class="size-4 shrink-0" />
         </button>
       </div>
-      <UButton
-        :icon="muted ? 'i-lucide-volume-x' : 'i-lucide-volume-2'"
-        :aria-label="muted ? 'Sound on' : 'Sound off'"
-        color="neutral"
-        variant="ghost"
-        class="pointer-events-auto text-white hover:bg-white/15"
-        @click="toggleMute"
-      />
+      <p v-if="current && !current.video_deleted" class="text-center text-[11px] text-white/65 lg:hidden">Press and hold video for 2× speed</p>
     </div>
-    <button
-      v-if="muted && (soundBlocked || active === 0) && current && !current.video_deleted"
-      type="button"
-      class="absolute left-1/2 top-[calc(3.75rem+env(safe-area-inset-top))] flex -translate-x-1/2 items-center gap-1.5 rounded-full bg-white px-3 py-1 text-xs font-semibold text-black shadow-lg"
-      @click="toggleMute"
-    >
-      <UIcon name="i-lucide-volume-2" class="size-4" /> Tap for sound
-    </button>
-    <p
-      v-if="hint && items.length > 1 && active === 0"
-      class="pointer-events-none absolute bottom-[calc(8rem+env(safe-area-inset-bottom))] left-1/2 flex -translate-x-1/2 animate-bounce items-center gap-1.5 rounded-full bg-black/60 px-3 py-1.5 text-xs backdrop-blur-md lg:hidden"
-    >
-      <UIcon name="i-lucide-arrow-up" class="size-4" /> Swipe up for the next clip
-    </p>
+
+    <button v-if="muted && (soundBlocked || active === 0) && current && !current.video_deleted" type="button" class="absolute left-1/2 top-[calc(6.5rem+env(safe-area-inset-top))] flex -translate-x-1/2 items-center gap-2 rounded-full bg-white px-4 py-2 text-sm font-semibold text-black shadow-lg" @click="toggleMute"><UIcon name="i-lucide-volume-2" class="size-4" />Tap for sound</button>
+    <p v-if="hint && items.length > 1 && active === 0" class="pointer-events-none absolute bottom-[calc(8rem+env(safe-area-inset-bottom))] left-1/2 flex -translate-x-1/2 animate-bounce items-center gap-2 whitespace-nowrap text-xs text-white/80 motion-reduce:animate-none lg:hidden"><UIcon name="i-lucide-arrow-up" class="size-4" />Swipe up for the next clip</p>
+
     <!-- on a computer the space left of the clip holds the keys instead -->
     <dl class="pointer-events-none absolute bottom-8 left-6 hidden grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-xs text-white/45 lg:grid">
       <dt class="font-semibold text-white/70">Scroll, J, K</dt><dd>next or previous clip</dd>
       <dt class="font-semibold text-white/70">A, R</dt><dd>approve, reject</dd>
       <dt class="font-semibold text-white/70">C, D</dt><dd>caption, details</dd>
       <dt class="font-semibold text-white/70">Space, M</dt><dd>pause, sound</dd>
+      <dt class="font-semibold text-white/70">Hold 2</dt><dd>temporary 2× speed</dd>
     </dl>
 
     <FeedSheet
@@ -531,7 +520,7 @@ const STATUS_COLOR: Record<string, string> = { approved: 'bg-success', auto_pick
       @refresh="detail(sheetId, true)"
     />
 
-    <UDrawer v-model:open="filterOpen" :direction="wide ? 'right' : 'bottom'" title="Which clips" description="The same list as Posts. Experimental feed: Posts and the clip pages stay as they are.">
+    <UDrawer v-model:open="filterOpen" :direction="wide ? 'right' : 'bottom'" title="Which clips" description="Choose the same clips and filters in Grid or Feed view.">
       <template #body>
         <div class="space-y-4 pb-[env(safe-area-inset-bottom)]">
           <div class="flex flex-wrap gap-1.5">
@@ -552,11 +541,11 @@ const STATUS_COLOR: Record<string, string> = { approved: 'bg-success', auto_pick
             <USelect v-model="filters.sort" :items="SORTS" icon="i-lucide-arrow-down-wide-narrow" class="min-w-0 flex-1" />
           </div>
           <div class="flex flex-wrap gap-2 border-t border-default pt-3">
-            <UButton :to="{ path: '/posts', query: filterQuery(filters) }" icon="i-lucide-layout-grid" label="Back to the grid" color="neutral" variant="soft" />
+            <PostViewSwitch current="feed" :filters="filters" />
             <UButton to="/" icon="i-lucide-house" label="Today" color="neutral" variant="ghost" />
           </div>
           <p class="text-xs text-muted">
-            Keys on a computer: J or down for the next clip, K or up for the previous, A approve, R reject, C caption, D details, space to pause, M for sound.
+            Keys on a computer: J or down for the next clip, K or up for the previous, A approve, R reject, C caption, D details, space to pause, M for sound. Hold 2 or press and hold the playing video for 2× speed.
           </p>
         </div>
       </template>
