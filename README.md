@@ -28,13 +28,9 @@ Discord are [optional connections](https://github.com/slugb0t/stream-clip-docs/b
 - Drafts post text and hashtags with a local model.
 - Provides a review queue, clip editor, posting plan, and results tracking.
 
-![Desktop clip grid and mobile Feed view for reviewing and approving highlights](media/stream-clips-review.png)
-
 Review at your own pace. Switch between Grid and Feed on either device, edit the
 video or caption, and approve the clips you want to share. Hold **2** or press and
 hold the playing video for temporary **2× speed**.
-
-![Desktop post analytics and mobile Settings with master pause and individual automation switches](media/stream-clips-results.png)
 
 Track what works across platforms. Set your posting goal, choose an automatic
 schedule, or pause the pipeline and individual stages from Settings.

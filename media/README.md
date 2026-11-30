@@ -16,10 +16,10 @@ The promo frames arrange unaltered app screenshots using HTML/CSS. Clip artwork
 is an original SVG illustration, not recorded gameplay. Displayed performance
 numbers demonstrate the interface and are not product results or growth promises.
 
-The README renders three images, including the animated tour. Reduced-motion
+The README uses the animated tour as its single visual. Reduced-motion
 preferences select its static overview; a normal static link is also available.
 The docs show the static overview first and offer an explicit Play/Pause control.
 Focused screenshots and fresh-install views live in the separate docs repository.
 
-Raw captures, older candidates, and review reports under `ui-review/` are excluded
-from version control.
+Only the final promo assets are retained here. Superseded captures, candidate
+animations, and review reports are removed after the documentation images are selected.
