@@ -59,6 +59,21 @@ pnpm --dir web typecheck               # when the review site changed
 - The README, `config/clips.example.toml` and the code must agree.
 - No em or en dashes. Use a plain hyphen or rewrite the sentence.
 
+The documentation site lives in the separate `stream-clip-docs` repository, alongside
+this checkout. The review app lives in `web/`.
+Use the latest Node LTS (currently 26; Node 24 is also supported) and pnpm 12.23.0:
+
+```bash
+cd ../stream-clip-docs
+pnpm install --frozen-lockfile
+pnpm build
+```
+
+Run `pnpm dev` there to preview it yourself. The build checks internal links.
+See [the documentation contributor guide](https://github.com/slugb0t/stream-clip-docs/blob/main/docs/contributing.md) for hosting and editing.
+UI screenshots are added after both desktop and mobile layouts are approved for the fresh
+and connected states. The [review checklist](https://github.com/slugb0t/stream-clip-docs/blob/main/docs/maintainers/ui-review.md) tracks that process.
+
 ## Commits
 
 One line: `type: :gitmoji: Capitalized subject`, where the [gitmoji](https://gitmoji.dev) fits the type.

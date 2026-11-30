@@ -6,6 +6,14 @@ All notable changes to this project are listed here. The format follows [Keep a 
 
 ### Added
 
+- A separate VitePress documentation repository with user, operations, and developer guides, local search, and a shorter app README.
+- A visual documentation homepage with illustrative clips, caption style previews, and app walkthrough GIFs using fictional sample data.
+- Master and per-stage automation controls in Settings, plus an editable daily posting goal that can be switched off.
+- A command-center automation overview and the shared posting-goal editor in a modal on Today.
+- Visual Scout score breakdowns using the actual configured weights and per-streamer point contributions.
+- Editable advanced server settings with validation, a change preview, conflict detection, and restoration to file values.
+- Platform setup guides for Instagram, Facebook, YouTube Shorts, and TikTok, including limitations and supported alternatives.
+- Temporary 2x playback by holding 2 or pressing and holding the playing video in clip details, Feed, and the editor.
 - Recording that follows each streamer's verified Twitch categories, with per-channel chat spike detection over one EventSub WebSocket, and captioned 1080x1920 portrait renders on the GPU.
 - Captions from local speech recognition (faster-whisper), with gamer, highlight, bounce and classic styles, a profanity mask, and a speaker check that keeps only the streamer's speech.
 - Webcam layouts, measured from the live recording by the local model, with a face check before each clip uses them.
@@ -13,7 +21,7 @@ All notable changes to this project are listed here. The format follows [Keep a 
 - A mobile-first review site built with Nuxt UI: review, ratings and tags, a full screen feed, a settings page, readable events, and reports in a side pane.
 - A clip editor with a timeline, trim handles, split and delete.
 - Results: how posted clips did, fed back into clip budgets, ranking and posting slots.
-- A Get started guide on the review site's Today page for a new install: log in to Twitch with your own developer app first, then add the first streamers. An empty Streamers page says what to do next.
+- A Get started guide in Settings for a new install: log in to Twitch with your own developer app first, then add the first streamers. An empty Streamers page says what to do next.
 - Logging in to Twitch from the review site: paste the app's Client ID, click Log in with Twitch and approve the code on Twitch, with no config edit, restart or terminal command. The token keeps the Client ID it was issued to, and every Twitch call uses it.
 - Find streamers: suggestions from live samples and Twitch clips in several categories, and adding or removing streamers with their categories on the site.
 - Daily Twitch top clips from the watched streamers, made into clips.
@@ -27,12 +35,20 @@ All notable changes to this project are listed here. The format follows [Keep a 
 
 ### Changed
 
+- Today focuses on health, recording, posting stats, and seven-day post performance. Connections, setup, and automation controls are grouped in Settings.
+- Fresh Streamers and Posts pages guide users through setup before offering unavailable actions or empty statistics.
+- Fresh-state health checks explain missing setup and service issues with a next action for each.
+- Pilot review, missed-moment audits, and reports move out of normal navigation into advanced maintenance diagnostics. Everyday feedback remains in Posts.
+- Posts shares Grid and Feed views across screen sizes, with remembered preferences and matching filters.
+- Results leads with what works and visual platform analytics, followed by sortable, filterable clip results.
+- Status provides event filters with removable badges and recovery guidance for failed health checks.
 - Actions taken on the review site are recorded as `owner`.
 - The example config starts with no streamers: pick them on the review site's Streamers page, or list a first watch list under `[[channels]]`.
 - Nothing assumes Grand Theft Auto VI any more: the default category is `twitch.category_name` (Just Chatting when unset), and hashtags and prompts follow it. The report column `live_gta6_category_s` is now `live_category_s`.
 
 ### Fixed
 
+- Scout category artwork and captions align consistently across rows, including categories without artwork.
 - Instagram uploads stay under the size and time limits Instagram accepts, and a timed-out upload is sent again to the same container.
 - Clips without speech no longer fail in the speaker filter.
 - A clip is tried again when the caption model crashes.

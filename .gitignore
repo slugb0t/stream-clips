@@ -14,3 +14,11 @@ web/.nuxt/
 web/.output/
 web/.data/
 web/dist
+# Approved public promo stills. Raw review captures stay private to the checkout.
+!media/stream-clips-overview.png
+!media/stream-clips-review.png
+!media/stream-clips-results.png
+media/*-poster.png
+media/stream-clips-intro.gif
+media/automation-controls*.gif
+media/ui-review/
