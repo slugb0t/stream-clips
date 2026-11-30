@@ -7,7 +7,8 @@ Instagram and Facebook publishing are optional and off by default.
 
 <picture>
   <source media="(prefers-reduced-motion: reduce)" srcset="media/stream-clips-overview.png">
-  <img src="media/stream-clips-tour.gif" alt="A desktop and mobile tour of Today, clip review, post analytics, and automation controls" width="1600" height="1160">
+  <source media="(max-width: 600px)" srcset="media/stream-clips-tour-mobile.gif">
+  <img src="media/stream-clips-tour.gif" alt="A tour of the desktop Today, clip review, and Results screens. Narrow screens show the mobile tour instead" width="1132" height="822">
 </picture>
 
 *The app UI with fictional sample data and illustrative clip artwork. [Static overview](media/stream-clips-overview.png).*
