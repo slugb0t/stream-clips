@@ -96,7 +96,7 @@ class App:
         return self._helix
 
     def login_flow(self):
-        """The Twitch login started from Today's Get started card (`twitch.SiteLogin`)."""
+        """The Twitch login started from Settings' Get started card (`twitch.SiteLogin`)."""
         if getattr(self, "_login_flow", None) is None:
             from .twitch import SiteLogin
 
@@ -105,7 +105,7 @@ class App:
         return self._login_flow
 
     def _logged_in(self, tok: dict) -> None:
-        """Runs in the login thread once the token is stored: Today shows step 1 done right away,
+        """Runs in the login thread once the token is stored: Settings shows step 1 done right away,
         and clips-monitor confirms it on its next check."""
         conn = self.conn()
         db.meta_set(conn, "auth_state", {"ok": True, "t": time.time()})

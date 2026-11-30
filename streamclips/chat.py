@@ -17,7 +17,7 @@ from pathlib import Path
 
 from websockets.asyncio.client import connect
 
-from . import db
+from . import server_config, automation, db
 from .config import Config, behaviour_hash
 from .detector import DetectEvent, Detector, boundaries
 from .twitch import Helix, TokenProvider
@@ -338,6 +338,8 @@ class Collector:
     async def sync(self) -> None:
         """Match subscriptions to channels that are being recorded."""
         rows = {r["login"]: r for r in self.conn.execute(self.WANTED_SQL)}
+        if not automation.allowed(self.conn, "recording", self.cfg):
+            rows = {}
         now = time.time()
         for login in list(self.active):
             cc = self.active[login]
@@ -363,6 +365,10 @@ class Collector:
 
     # -- candidates --------------------------------------------------------
     def make_candidate(self, cc: ChannelChat, ev: DetectEvent) -> None:
+        self.cfg = server_config.effective(self.conn, self.cfg)
+        self.cfg_hash = behaviour_hash(self.cfg)
+        if not automation.allowed(self.conn, "recording", self.cfg):
+            return
         c = self.cfg["clip"]
         row = self.conn.execute("SELECT latency_s FROM channels WHERE login=?", (cc.login,)).fetchone()
         lat = row["latency_s"] if row and row["latency_s"] is not None else c["default_latency_s"]

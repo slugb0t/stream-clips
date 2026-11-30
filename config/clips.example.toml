@@ -14,6 +14,16 @@ category_name = "Just Chatting"
 # excluded_category_names = ["Fortnite"]  # shown as excluded in reports, never recorded
 poll_interval_s = 20
 
+# Initial automation switches. Settings can override these without a restart.
+# Master pause stops new jobs; active renders/uploads may finish. Retention still applies.
+[automation]
+enabled = true
+recording = true
+processing = true
+drafting = true
+publishing = true  # does not enable Instagram or Facebook publishing by itself
+discovery = true
+
 [capture]
 # Measured capacity, not assumed: start at 2 and raise after measurement.
 max_recordings = 3   # each 1080p60 stream is about 8 Mbit/s and 3.7 GB of raw video per hour
@@ -24,7 +34,7 @@ quality = ["1080p60", "1080p", "936p60", "720p60", "best"]
 model = "/var/cache/clips/hf/hub/models--mobiuslabsgmbh--faster-whisper-large-v3-turbo/snapshots/0a363e9161cbc7ed1431c9597a8ceaf0c4f78fcf"
 device = "cuda"
 compute_type = "int8_float16"
-# gap_fill = true             # second pass for screaming the voice filter drops (see README)
+# gap_fill = true             # second pass for screaming the voice filter drops (docs/reference/captions.md)
 
 [clip]
 # Tighter cuts: shadow saves proposed timing while rendering the baseline; on applies
@@ -81,7 +91,7 @@ port = 8090
 # or `tailscale serve` on another machine, list only that machine to keep the site tailnet-only.
 # allow_from = ["127.0.0.1", "192.0.2.10"]
 
-# Post desk (see README): local caption model and posting plan. Defaults are in config.py.
+# Post desk (docs/reference/post-desk.md): local caption model and posting plan. Defaults are in config.py.
 [llm]
 # url = ""  # empty = start llama-server on demand; or a shared OpenAI-compatible server
 # server_bin = "/var/cache/clips/llm/current/llama-server"
@@ -90,6 +100,7 @@ port = 8090
 # idle_unload_s = 600
 
 [posts]
+# goal_enabled = true  # editable, or switch the goal off, in Settings
 # min_per_day = 2
 # max_per_day = 4
 # shortlist_per_day = 15  # only the day's best drafts wait for review; 0 = review every draft

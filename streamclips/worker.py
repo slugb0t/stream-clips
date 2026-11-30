@@ -18,7 +18,7 @@ import time
 from datetime import datetime
 from pathlib import Path
 
-from . import caption_text, cuts, db, editor, eligibility, layout, media, render, speaker, taste, topclips, watch
+from . import server_config, automation, caption_text, cuts, db, editor, eligibility, layout, media, render, speaker, taste, topclips, watch
 from .asr import ASR
 from .captions import write_files
 from .config import Config, behaviour_hash
@@ -59,13 +59,19 @@ class Worker:
         db.event(self.conn, "service_start", detail="worker")
         self.recover()
         while True:
+            self.cfg = server_config.effective(self.conn, self.cfg)
             busy = False
+            if not automation.allowed(self.conn, "processing", self.cfg):
+                db.meta_set(self.conn, "worker_heartbeat", time.time())
+                self.asr.maybe_unload()
+                time.sleep(2)
+                continue
             try:
                 self.promote()
                 busy = self.extract_one() or busy
-                if not busy:  # the owner's edits on the site go before new clips
+                if not busy and automation.allowed(self.conn, "processing", self.cfg):  # owner edits before new clips
                     busy = editor.step(self.conn, self.cfg) or self.process_one()
-                if time.time() - self.last_eval_check > 300:
+                if automation.allowed(self.conn, "processing", self.cfg) and time.time() - self.last_eval_check > 300:
                     self.last_eval_check = time.time()
                     self.sample_eval()
             except Exception:

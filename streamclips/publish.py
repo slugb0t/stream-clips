@@ -27,7 +27,7 @@ import time
 from datetime import datetime
 from zoneinfo import ZoneInfo
 
-from . import autopost, db, notify
+from . import automation, autopost, db, notify
 
 log = logging.getLogger("clips.publish")
 PLATFORMS = ("instagram", "facebook")
@@ -240,7 +240,7 @@ def step(conn, cfg, key: str, state: dict, publish_fn) -> bool:
     backoff; publish_fn(conn, cfg, cid, by) uploads and raises the platform's error on failure."""
     from . import facebook, instagram
 
-    if not ready(cfg, key):
+    if not automation.allowed(conn, "publishing", cfg) or not ready(cfg, key):
         return False
     pcfg = dict(cfg[key], auto_publish=autopost.auto_mode(autopost.state(conn), cfg, key))
     # a clip whose edit is still rendering waits for it (editor.py)

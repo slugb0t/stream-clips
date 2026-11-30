@@ -331,7 +331,8 @@ def main(argv=None) -> int:
     sp.add_argument("--dry-run", action="store_true", help="publish: prepare and check everything, post nothing")
     args = p.parse_args(argv)
     _setup_logging(args.verbose)
-    cfg = config_mod.load(args.config)
+    from . import server_config
+    cfg = server_config.from_disk(config_mod.load(args.config))
 
     if args.cmd == "monitor":
         from .monitor import Monitor

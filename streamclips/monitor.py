@@ -6,7 +6,7 @@ from __future__ import annotations
 import logging
 import time
 
-from . import control, db, eligibility, resources, taste, watch
+from . import server_config, automation, control, db, eligibility, resources, taste, watch
 from .config import Config
 from .eligibility import Observation
 from .twitch import AuthError, Helix, TokenProvider
@@ -74,6 +74,7 @@ class Monitor:
 
     # --- polling ----------------------------------------------------------
     def poll(self) -> None:
+        self.cfg = server_config.effective(self.conn, self.cfg)
         now = time.time()
         cat_id = (db.meta_get(self.conn, "category") or {}).get("id")
         cats = watch.ids_by_login(self.conn)
@@ -156,6 +157,8 @@ class Monitor:
                   if self.cfg["taste"].get("slots", True) else {})
         desired, waiting = eligibility.admit(eligible + [l for l in stale_keep if l not in eligible],
                                              recording, slots, coverage, order, rank, factor)
+        if not automation.allowed(self.conn, "recording", self.cfg):
+            desired, waiting = set(), set()
         with db.tx(self.conn):
             for r in rows:
                 login = r["login"]

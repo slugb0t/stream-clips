@@ -223,11 +223,19 @@ def gather(conn, cfg, helix, now: float) -> list[dict]:
 
 def run(conn, cfg, helix, rev: str, dry_run: bool = False, rng: random.Random | None = None,
         now: float | None = None) -> dict:
+    from . import server_config
+    cfg = server_config.effective(conn, cfg)
+    from . import automation
+    if not dry_run and not automation.allowed(conn, "recording", cfg):
+        return {"moments": 0, "pool": 0, "eligible": 0, "skipped": 0, "picked": [], "paused": True}
     now = now or time.time()
     ranked = moments(gather(conn, cfg, helix, now))
     picked, stats = choose(conn, cfg, ranked, rng or random.Random())
     stats["picked"] = []
     for m in picked:
+        if not dry_run and not automation.allowed(conn, "recording", cfg):
+            stats["paused"] = True
+            break
         c = m["clip"]
         row = {"login": c["login"], "rank": m["rank"], "views": c["view_count"], "seconds": round(c["duration"]),
                "title": c["title"][:80]}
@@ -238,7 +246,7 @@ def run(conn, cfg, helix, rev: str, dry_run: bool = False, rng: random.Random | 
                 log.warning("top clip %s: %s", c["id"], exc)
                 row["error"] = str(exc)[:200]
         stats["picked"].append(row)
-    if not dry_run:
+    if not dry_run and not stats.get("paused"):
         db.meta_set(conn, "topclips_last", {"t": now, "day": local_day(cfg, now), **{k: v for k, v in stats.items()
                                                                                          if k != "picked"},
                                             "made": sum(1 for p in stats["picked"] if p.get("id"))})
@@ -254,6 +262,9 @@ def local_day(cfg, now: float) -> str:
 def due(conn, cfg, now: float | None = None) -> bool:
     """Once a day, after daily_at local time."""
     tc = cfg["topclips"]
+    from . import automation
+    if not automation.allowed(conn, "recording", cfg):
+        return False
     if not tc.get("enabled", True):
         return False
     now = now or time.time()
@@ -277,4 +288,3 @@ def info(cand) -> dict:
         return json.loads(cand["source_info"] or "{}") if is_top(cand) else {}
     except json.JSONDecodeError:
         return {}
-

@@ -17,6 +17,14 @@ from pathlib import Path
 from typing import Any
 
 DEFAULTS: dict[str, Any] = {
+    "automation": {
+        "enabled": True,  # existing installations keep running; pause from Settings
+        "recording": True,
+        "processing": True,
+        "drafting": True,
+        "publishing": True,  # a gate only; platform publishing remains off until configured
+        "discovery": True,
+    },
     "paths": {
         "state_db": "/var/lib/clips/state.db",
         "media_root": "/srv/clips-media",
@@ -349,6 +357,7 @@ DEFAULTS: dict[str, Any] = {
         "shortlist_per_day": 15,
         "shortlist_per_streamer": 4,
         "shortlist_moment_s": 300,  # clips of the same stream closer than this are one moment
+        "goal_enabled": True,
         "min_per_day": 2,  # auto-pick tops the day up to this when nothing was approved
         "max_per_day": 4,
         "autopick": True,

@@ -16,7 +16,7 @@ import urllib.parse
 from datetime import datetime
 from pathlib import Path
 
-from . import analytics, autopost, cleanup, db, facebook, instagram, posts, publish, taste, topclips
+from . import analytics, automation, autopost, cleanup, db, facebook, instagram, posts, publish, taste, topclips
 
 STATUS_TABS = [("review", "To review"), ("held", "Held back"), ("approved", "Approved"), ("auto_picked", "Auto-picked"), ("posted", "Posted"),
                ("rejected", "Rejected"), ("undrafted", "No draft yet"), ("all", "All")]
@@ -576,10 +576,14 @@ def handle_action(app, cid: str, form: dict, source: str) -> tuple[bool, str]:
     if p is None:
         return False, "no draft for this clip yet"
     if action == "ig_publish":
+        if not automation.allowed(conn, "publishing", cfg):
+            return False, "Publishing is paused. Resume it on Today or in Settings."
         if not instagram.ready(cfg):
             return False, "Instagram is not connected or publishing is turned off (instagram.enabled)"
         return instagram.request_publish(conn, cid, source)
     if action == "fb_publish":
+        if not automation.allowed(conn, "publishing", cfg):
+            return False, "Publishing is paused. Resume it on Today or in Settings."
         if not facebook.ready(cfg):
             return False, "Facebook is not connected or publishing is turned off (facebook.enabled)"
         return publish.request_publish(conn, cid, source, "facebook")

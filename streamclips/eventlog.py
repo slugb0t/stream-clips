@@ -98,7 +98,20 @@ def describe(kind: str, login: str, detail, cfg=None, name=None) -> dict:
     cid = dd.get("id") if isinstance(dd.get("id"), str) else ""
 
     # clips
-    if kind == "candidate":
+    if kind == "automation_settings":
+        g, icon, tone = "system", "i-lucide-sliders-horizontal", "info"
+        after = dd.get("after") or {}
+        title = "Automation updated" if after.get("enabled") else "Automation paused"
+        text = "Stage choices are kept. Active jobs may finish; storage retention continues."
+        link = "/settings#automation"
+    elif kind == "posting_goal":
+        g, icon, tone = "posting", "i-lucide-calendar-check", "info"
+        after = dd.get("after") or {}
+        title = "Daily posting goal updated" if after.get("enabled") else "Daily posting goal turned off"
+        text = (f"Aim for {after.get('min')} to {after.get('max')} posts a day." if after.get("enabled")
+                else "No daily target or regular automatic picks. Existing planned posts keep their slots.")
+        link = "/settings#daily-goal"
+    elif kind == "candidate":
         g, icon, tone = "clips", "i-lucide-sparkles", "info"
         title = "Chat spike found"
         flags = [FLAG_TEXT.get(f, f) for f in dd.get("flags") or []]
@@ -322,6 +335,11 @@ def describe(kind: str, login: str, detail, cfg=None, name=None) -> dict:
     elif kind == "worker_recovered":
         g, icon, title = "system", "i-lucide-refresh-cw", "Clip worker restarted"
         text = f"{_n(dd.get('requeued'), 'clip')} put back in the queue."
+    elif kind == "server_config":
+        g, icon, tone, title = "system", "i-lucide-settings", "info", "Server settings updated"
+        changes = dd.get("changes") or []
+        text = f"{len(changes)} setting{'s' if len(changes) != 1 else ''} changed. New work uses the saved values."
+        link = "/settings#server"
     elif kind == "monitor_error":
         g, icon, tone, title, text = "system", "i-lucide-circle-alert", "error", "Monitor error", _short_err(d)
     elif kind == "poll_failed":
@@ -432,13 +450,24 @@ BUCKET = ("candidate", "retention")  # one row per hour for these, with the even
 
 
 def recent(conn, cfg, ts, name=None, limit: int = 150, routine: bool = False, group: str = "",
-           scan: int = 1500, now: float | None = None) -> dict:
+           scan: int = 1500, now: float | None = None, tone: str = "", login: str = "",
+           since: float | None = None, search: str = "") -> dict:
     """The newest events, described: {items, groups (rows in the last 24 h), tones,
     hidden_routine, glossary}. Chat spikes and disk clean-ups are one row per hour, with each
     event in `children`. Hides routine rows unless `routine`; `group` keeps one group."""
     now = now or time.time()
     nm = name or (lambda x: x)
-    rows = conn.execute("SELECT id, t, login, kind, detail FROM events ORDER BY id DESC LIMIT ?", (scan,)).fetchall()
+    where, args = [], []
+    if login:
+        where.append("login=?")
+        args.append(login)
+    if since is not None:
+        where.append("t>=?")
+        args.append(since)
+    sql = "SELECT id, t, login, kind, detail FROM events"
+    if where:
+        sql += " WHERE " + " AND ".join(where)
+    rows = conn.execute(sql + " ORDER BY id DESC LIMIT ?", (*args, scan)).fetchall()
     retention_t = [r["t"] for r in rows if r["kind"] == "retention"]
     cand_ids = [d["id"] for d in (_parse(r["detail"]) for r in rows if r["kind"] == "candidate")
                 if isinstance(d, dict) and isinstance(d.get("id"), str)]
@@ -501,6 +530,10 @@ def recent(conn, cfg, ts, name=None, limit: int = 150, routine: bool = False, gr
             counts[it["group"]] = counts.get(it["group"], 0) + 1
         if group and it["group"] != group:
             continue
+        if tone and it["tone"] != tone:
+            continue
+        if search and search.casefold() not in " ".join(str(it.get(k) or "") for k in ("title", "text", "login", "kind", "data")).casefold():
+            continue
         if it["routine"] and not routine:
             hidden += 1
             continue
@@ -516,7 +549,7 @@ def recent(conn, cfg, ts, name=None, limit: int = 150, routine: bool = False, gr
                 i["link"] = ""
     groups = [{**g, "n_24h": counts.get(g["key"], 0)} for g in GROUPS]
     return {"items": items, "groups": groups, "tones": TONES, "hidden_routine": hidden, "routine": routine, "group": group,
-            "outcomes": {k: {"label": v[0], "tone": v[1]} for k, v in OUTCOME.items()}, "glossary": glossary(cfg)}
+            "scan_limited": len(rows) >= scan, "outcomes": {k: {"label": v[0], "tone": v[1]} for k, v in OUTCOME.items()}, "glossary": glossary(cfg)}
 
 
 def glossary(cfg) -> list[dict]:

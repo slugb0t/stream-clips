@@ -25,7 +25,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
-from . import analytics, autopost, caption_text, db, layout, topclips, watch
+from . import server_config, analytics, automation, autopost, caption_text, db, layout, posting_goal, topclips, watch
 from .config import DEFAULTS, Config
 from .llm import LLMRequestFailed, LLMServerCrashed, LLMUnavailable, LocalLLM
 
@@ -400,7 +400,14 @@ class PostService:
         read_state: dict = {}
         meta_state: dict = {}
         while True:
+            self.cfg = server_config.effective(self.conn, self.cfg)
+            self.pcfg = self.cfg["posts"]
             busy = False
+            if not automation.allowed(self.conn, cfg=self.cfg):
+                db.meta_set(self.conn, "posts_heartbeat", time.time())
+                self.llm.maybe_unload()
+                time.sleep(2)
+                continue
             try:  # screenshots of a post's numbers first: the owner is waiting on the page
                 if analytics.read_step(self.conn, self.cfg, self.llm, read_state):
                     busy = True
@@ -408,7 +415,7 @@ class PostService:
                 log.exception("screenshot read failed")
                 read_state["backoff_until"] = time.time() + 60
             try:  # webcam measurements next: renders wait on them, drafts do not
-                if layout.step(self.conn, self.cfg, self.llm, layout_state):
+                if automation.allowed(self.conn, "processing", self.cfg) and layout.step(self.conn, self.cfg, self.llm, layout_state):
                     busy = True
             except Exception:  # noqa: BLE001
                 log.exception("layout step failed")
@@ -425,7 +432,7 @@ class PostService:
                 log.exception("meta numbers step failed")
                 meta_state["next_check"] = time.time() + 1800
             try:
-                if self.pcfg["enabled"]:
+                if self.pcfg["enabled"] and automation.allowed(self.conn, "drafting", self.cfg):
                     busy = self.draft_next() or busy
                     refresh_shortlist(self.conn, self.cfg)
                     self.autopick_if_due()
@@ -567,10 +574,13 @@ class PostService:
         owner became away after the regular pick)."""
         pc = self.pcfg
         now = now or time.time()
-        st = autopost.state(self.conn, now)
-        if not (pc["autopick"] or st["on"]):
+        if not automation.allowed(self.conn, "drafting", self.cfg):
             return []
-        at, target = (st["pick_at"], int(st["per_day"])) if st["on"] else (pc["autopick_at"], int(pc["min_per_day"]))
+        goal = posting_goal.settings(self.conn, self.cfg)
+        st = autopost.state(self.conn, now)
+        if not ((goal["enabled"] and goal["autopick"]) or st["on"]):
+            return []
+        at, target = (st["pick_at"], int(st["per_day"])) if st["on"] else (pc["autopick_at"], int(goal["min"]))
         local = datetime.fromtimestamp(now, self.tz)
         today = local.strftime("%Y-%m-%d")
         done = db.meta_get(self.conn, "posts_autopick_day")

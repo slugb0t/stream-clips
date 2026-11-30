@@ -10,13 +10,14 @@ the app's extra fields are additions.
 from __future__ import annotations
 
 import json
+import copy
 import logging
 import time
 import urllib.parse
 from datetime import datetime
 from pathlib import Path
 
-from . import (analytics, autopost, control, db, editor, eligibility, eventlog, instagram, layout, notify, postdesk, posts,
+from . import (analytics, automation, autopost, control, db, editor, eligibility, eventlog, instagram, layout, notify, postdesk, posting_goal, posts,
                profiles, publish, scout, streamerdesk, taste, topclips, twitch, watch)
 
 log = logging.getLogger("clips.api")
@@ -294,11 +295,53 @@ def results(app, q: dict) -> dict:
     pf = _q(q, "platform")
     pf = pf if pf in dict(postdesk.platforms(app.cfg)) else None
     conn = app.conn()
-    out = analytics.results(conn, app.cfg, days, pf)
+    out = analytics.results(conn, app.cfg, days, pf, library=_q(q, "library") == "1")
 
     def files(row: dict) -> dict:
         thumb = app.media_url(Path(row["dir"]) / "thumb.jpg") if row.get("dir") else None
         return {k: v for k, v in row.items() if k != "dir"} | {"thumb": thumb}
+
+    if "library_rows" in out:
+        rows = out.pop("library_rows")
+        streamers = sorted({r["login"] for r in rows})
+        kind, login, search = _q(q, "kind", "all"), _q(q, "login", ""), _q(q, "search", "").casefold()[:200]
+        def matches(row):
+            settled = any(p["counted"] for p in row["platforms"])
+            if login and row["login"] != login:
+                return False
+            if search and search not in f"{row['login']} {row['caption']} {row['category']}".casefold():
+                return False
+            if kind == "needs":
+                return bool(row["needs"])
+            if kind == "numbers":
+                return row["views"] is not None
+            if kind in ("best", "worst", "settled"):
+                return settled and row["score"] is not None
+            if kind == "early":
+                return bool(row["platforms"]) and not settled
+            return True
+        rows = [r for r in rows if matches(r)]
+        sort = _q(q, "sort", "newest")
+        field, reverse = {"newest": ("posted_at", True), "oldest": ("posted_at", False),
+                          "views_desc": ("views", True), "views_asc": ("views", False),
+                          "score_desc": ("score", True), "score_asc": ("score", False),
+                          "engagement": ("engagement", True)}.get(sort, ("posted_at", True))
+        if kind in ("best", "worst"):
+            field, reverse = "score", kind == "best"
+        def value(row):
+            if field == "engagement":
+                return max((p["engagement"] for p in row["platforms"]), default=None)
+            return row[field]
+        known, missing = [r for r in rows if value(r) is not None], [r for r in rows if value(r) is None]
+        rows = sorted(known, key=lambda r: (value(r), r["id"]), reverse=reverse) + sorted(missing, key=lambda r: r["id"])
+        size = 30
+        pages = max(1, (len(rows) + size - 1) // size)
+        try:
+            page = min(pages, max(1, int(_q(q, "page", "1"))))
+        except (ValueError, TypeError):
+            page = 1
+        out["library"] = {"items": [files(r) for r in rows[(page - 1) * size:page * size]],
+                          "total": len(rows), "page": page, "pages": pages, "streamers": streamers}
 
     for key in ("top", "bottom", "recent", "due"):
         out[key] = [files(r) for r in out[key]]
@@ -345,9 +388,9 @@ def today(app) -> dict:
     ap = autopost_view(app, conn)
     return {
         "day": day, "now": time.time(),
-        "plan": {"count": len(planned), "min": ap["plan_min"], "max": int(pc["max_per_day"]),
+        "plan": {"count": len(planned), "min": ap["plan_min"], "max": ap["plan_max"], "goal_enabled": ap["goal_enabled"],
                  "slots": ap["plan_slots"], "autopick_at": ap["plan_at"], "items": planned},
-        "autopost": ap,
+        "autopost": ap, "automation": automation.settings(conn, app.cfg),
         "counts": counts, "clips_24h": made, "shortlist": postdesk.shortlist_info(conn),
         "stats_due": len(analytics.due(conn, app.cfg)),
         "recording": recording, "waiting": live, "slots": int(app.cfg["capture"]["max_recordings"]),
@@ -360,8 +403,8 @@ def today(app) -> dict:
 
 def setup_view(app, conn, auth: dict | None = None) -> dict:
     """The first steps of a new install, in order: the owner's own Twitch app and its login (the
-    Client ID pasted on Today, or twitch.client_id, then Log in with Twitch), then the first
-    streamers. Today and Streamers show what is left until `done`."""
+    Client ID pasted in Settings, or twitch.client_id, then Log in with Twitch), then the first
+    streamers. Settings shows the setup steps until `done`."""
     if auth is None:
         auth = db.meta_get(conn, "auth_state", {}) or {}
     logged_in = bool(auth.get("ok"))
@@ -420,7 +463,8 @@ def queue(app) -> dict:
     best = analytics.best_on(conn, app.cfg)
     ap = autopost_view(app, conn)
     modes = ap["modes"]
-    auto_on = [k for k in publish.PLATFORMS if modes[k] != "off" and publish.ready(app.cfg, k)]
+    auto_on = [k for k in publish.PLATFORMS if modes[k] != "off" and publish.ready(app.cfg, k)
+               and automation.allowed(conn, "publishing", app.cfg)]
     for r in rows:
         posted = _jl(r["posted"], {})
         if "done" in posted:
@@ -445,7 +489,7 @@ def queue(app) -> dict:
     n_done = conn.execute("SELECT COUNT(*) FROM posts WHERE status='posted' AND status_at>?",
                           (time.time() - 7 * 86400,)).fetchone()[0]
     return {"days": [{"day": d, "label": "Today" if d == today_s else d, "items": days[d]} for d in sorted(days)],
-            "done_7d": n_done, "min_per_day": ap["plan_min"], "max_per_day": int(pc["max_per_day"]),
+            "done_7d": n_done, "min_per_day": ap["plan_min"], "max_per_day": ap["plan_max"], "goal_enabled": ap["goal_enabled"],
             "slots": ap["plan_slots"], "autopick_at": ap["plan_at"],
             "auto_on": [publish.LABELS[k] for k in auto_on], "autopost": ap}
 
@@ -459,6 +503,7 @@ def autopost_view(app, conn) -> dict:
     """Posting while away (autopost.py) for the Settings page and the home screen."""
     pc = app.cfg["posts"]
     st = autopost.state(conn)
+    goal = posting_goal.settings(conn, app.cfg)
     on = st["on"]
     own = autopost.times(st, list(pc["slots"]))
     return {
@@ -467,8 +512,11 @@ def autopost_view(app, conn) -> dict:
         "last_decision": st["last_decision"], "away_at": st["away_at"],
         "connected": [{"key": k, "label": publish.LABELS[k], "ready": publish.ready(app.cfg, k)} for k in publish.PLATFORMS],
         "modes": {k: autopost.auto_mode(st, app.cfg, k) for k in publish.PLATFORMS},
-        "plan_min": int(st["per_day"]) if on else int(pc["min_per_day"]),
-        "plan_at": st["pick_at"] if on else (pc["autopick_at"] if pc["autopick"] else ""),
+        "plan_min": int(st["per_day"]) if on else int(goal["min"]) if goal["enabled"] else 0,
+        "plan_max": int(st["per_day"]) if on else int(goal["max"]),
+        "goal_enabled": on or goal["enabled"],
+        "plan_at": ((st["pick_at"] if on else pc["autopick_at"] if goal["enabled"] and goal["autopick"] else "")
+                    if automation.allowed(conn, "drafting", app.cfg) else ""),
         "plan_slots": own if on else list(pc["slots"]),
         "slots": list(pc["slots"]), "gap_min": _gap_min(app.cfg), "max_per_day": autopost.MAX_PER_DAY,
     }
@@ -527,7 +575,7 @@ def config_groups(cfg) -> list[dict]:
     return [
         {"title": "Posting plan", "icon": "i-lucide-calendar-clock", "rows": [
             row("Usual posting times", ", ".join(pc["slots"]), "posts.slots"),
-            row("Posts a day", f"{pc['min_per_day']} to {pc['max_per_day']}", "posts.min_per_day, max_per_day"),
+            row("Default daily goal", f"{pc['min_per_day']} to {pc['max_per_day']}", "posts.min_per_day, max_per_day"),
             row("Auto-pick", f"at {pc['autopick_at']}, from drafts of the last {_hours(pc['autopick_hours'])}"
                 if pc["autopick"] else "off", "posts.autopick_at"),
             row("Captions drafted", f"newest {_hours(pc['lookback_h'])} of clips, {pc['options']} options each, "
@@ -560,15 +608,36 @@ def config_groups(cfg) -> list[dict]:
 
 
 def settings_view(app) -> dict:
+    from . import server_config
     conn = app.conn()
-    return {"autopost": autopost_view(app, conn), "style": style_notes(conn, app.cfg["posts"]),
-            "config": config_groups(app.cfg), "config_path": str(getattr(app.cfg, "path", "") or "")}
+    token = instagram.load_token(app.cfg["instagram"]) or {}
+    connections = [
+        {"key": "instagram", "label": "Instagram", "configured": bool(token.get("ig_user_id") and token.get("page_token")),
+         "enabled": bool(app.cfg["instagram"]["enabled"]), "use": "Publishing"},
+        {"key": "facebook", "label": "Facebook", "configured": bool(token.get("page_id") and token.get("page_token")),
+         "enabled": bool(app.cfg["facebook"]["enabled"]), "use": "Publishing"},
+        {"key": "discord", "label": "Discord", "configured": notify.load_webhook(app.cfg["notify"]) is not None,
+         "enabled": bool(app.cfg["notify"]["enabled"]), "use": "Alerts"},
+    ]
+    return {"autopost": autopost_view(app, conn), "automation": automation.settings(conn, app.cfg),
+            "setup": setup_view(app, conn), "connections": connections,
+            "goal": {**posting_goal.settings(conn, app.cfg), "limit": max(1, len(set(app.cfg["posts"]["slots"])))},
+            "style": style_notes(conn, app.cfg["posts"]),
+            "server": server_config.view(conn, app.cfg), "config": config_groups(app.cfg), "config_path": str(getattr(app.cfg, "path", "") or "")}
 
 
 def settings_save(app, body: dict) -> tuple[int, dict]:
     """Caption style notes: add one, or stop using one (kept as kind style_off, not deleted)."""
     conn = app.conn()
     action = str(body.get("action") or "")
+    if action in ("server_preview", "server_save"):
+        from . import server_config
+        return server_config.handle(conn, app.cfg, body, SOURCE)
+    if action == "goal":
+        ok, msg = posting_goal.save(conn, app.cfg, body, SOURCE)
+        return (200 if ok else 400), {"ok": ok, "message": msg,
+                                    "goal": {**posting_goal.settings(conn, app.cfg),
+                                             "limit": max(1, len(set(app.cfg["posts"]["slots"])))}}
     if action == "style_add":
         text = " ".join(str(body.get("text") or "").split())
         if not text:
@@ -789,9 +858,15 @@ def events(app, q: dict) -> dict:
     conn = app.conn()
     names = {r["login"]: r["resolved_name"] or r["display"] or r["login"]
              for r in conn.execute("SELECT login, display, resolved_name FROM channels")}
-    return eventlog.recent(conn, app.cfg, app.ts, name=lambda l: names.get(l, l),
-                           limit=min(300, int(_q(q, "limit", "150") or 150)),
-                           routine=_q(q, "routine", "0") == "1", group=_q(q, "group", ""))
+    period = _q(q, "period", "all")
+    seconds = {"24h": 86400, "7d": 7 * 86400, "30d": 30 * 86400}.get(period)
+    out = eventlog.recent(conn, app.cfg, app.ts, name=lambda l: names.get(l, l),
+                          limit=max(1, min(300, int(_q(q, "limit", "80") or 80))),
+                          routine=_q(q, "routine", "0") == "1", group=_q(q, "group", ""),
+                          tone=_q(q, "tone", ""), login=_q(q, "login", ""),
+                          since=time.time() - seconds if seconds else None, search=_q(q, "search", "")[:200])
+    out["streamers"] = [{"value": key, "label": value} for key, value in sorted(names.items())]
+    return out
 
 
 # -- pilot review ------------------------------------------------------------------------------
@@ -1004,6 +1079,9 @@ def reports(app) -> dict:
 def route(app, method: str, path: str, q: dict, body: dict | None = None) -> tuple[int, dict]:
     """(HTTP status, JSON object) for /api/<...>. `q` is the parsed query string, `body` the
     parsed JSON body of a POST."""
+    from . import server_config
+    app = copy.copy(app)
+    app.cfg = server_config.effective(app.conn(), app.cfg)
     body = body or {}
     parts = [urllib.parse.unquote(x) for x in path[len("/api/"):].strip("/").split("/")]
     head, rest = parts[0], parts[1:]
@@ -1071,6 +1149,10 @@ def route(app, method: str, path: str, q: dict, body: dict | None = None) -> tup
             return queue_done(app, body)
         if head == "autopost" and not rest:
             return autopost_save(app, body)
+        if head == "automation" and not rest:
+            conn = app.conn()
+            ok, msg = automation.save(conn, app.cfg, body, SOURCE)
+            return (200 if ok else 400), {"ok": ok, "message": msg, "automation": automation.settings(conn, app.cfg)}
         if head == "settings" and not rest:
             return settings_save(app, body)
         if head == "streamers" and not rest:

@@ -548,7 +548,8 @@ def _bucket(x: float, table) -> str:
     return next(label for limit, label in table if x < limit)
 
 
-def results(conn, cfg, days: float | None = None, platform: str | None = None, now: float | None = None) -> dict:
+def results(conn, cfg, days: float | None = None, platform: str | None = None, now: float | None = None,
+            library: bool = False) -> dict:
     """Everything the Results page shows. `platform` None means all platforms (views added up)."""
     from . import metastats, postdesk, taste, watch
 
@@ -628,6 +629,23 @@ def results(conn, cfg, days: float | None = None, platform: str | None = None, n
     ranked = sorted(sc.items(), key=lambda kv: -kv[1]["score"])
     recent = sorted(sc_all.items(), key=lambda kv: -(info.get(kv[0], {}).get("posted_at") or 0))
     aud = audience(conn, cfg, now)
+    pending = due(conn, cfg, now)
+    library_rows = []
+    if library:
+        needs = {d["id"]: [pf for pf in (d["platforms"] or ["manual"]) if not platform or pf == platform] for d in pending}
+        library_rows = [{**clip_row(cid, x), "score": round(100 * sc[cid]["score"]) if cid in sc else None, "needs": needs.get(cid, [])} for cid, x in recent]
+        have = {r["id"] for r in library_rows}
+        for d in pending:
+            if d["id"] in have or not needs[d["id"]] or (since and d["posted_at"] < since):
+                continue
+            row = conn.execute("SELECT p.caption, c.* FROM posts p JOIN candidates c ON c.id=p.candidate_id WHERE c.id=?", (d["id"],)).fetchone()
+            if row is None:
+                continue
+            game = watch.game_for(conn, cfg, row["game_id"])
+            library_rows.append({"id": d["id"], "login": d["login"], "dir": d.get("dir"),
+                                 "caption": row["caption"] or "", "posted_at": d["posted_at"],
+                                 "duration": round(postdesk._dur(row), 1), "category": game.get("short") or game.get("name") or "",
+                                 "score": None, "views": None, "best": "", "platforms": [], "needs": needs[d["id"]]})
     return {
         "platforms": [{"key": k, "label": v} for k, v in pfs], "platform": platform, "days": days,
         "tiles": tiles, "overall_median_views": overall, "counted": len(sc), "clips": len(sc_all),
@@ -635,7 +653,8 @@ def results(conn, cfg, days: float | None = None, platform: str | None = None, n
         "top": [clip_row(c, x) for c, x in ranked[:5]],
         "bottom": [clip_row(c, x) for c, x in ranked[::-1][:5]] if len(ranked) > 5 else [],
         "recent": [clip_row(c, x) for c, x in recent[:30]],
-        "due": due(conn, cfg, now),
+        "due": pending,
+        **({"library_rows": library_rows} if library else {}),
         "auto_platforms": metastats.platforms(cfg),
         "steering": {"active": aud["active"], "counted": aud["n"], "min": aud["min"],
                      "min_age_h": float(tc["audience_min_age_h"])},

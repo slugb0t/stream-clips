@@ -53,6 +53,8 @@ def _dir_size(p: Path) -> int:
 def enforce(cfg: Config, dry_run: bool = False) -> dict:
     conn = db.connect(cfg["paths"]["state_db"])
     db.init(conn)
+    from . import server_config
+    cfg = server_config.effective(conn, cfg)
     r = cfg["retention"]
     now = time.time()
     prot = _protected(conn, cfg)

@@ -34,7 +34,7 @@ import time
 from datetime import datetime, timezone
 from zoneinfo import ZoneInfo
 
-from . import db, topclips, watch
+from . import automation, db, topclips, watch
 from .analytics import _pct, human
 
 log = logging.getLogger("clips.scout")
@@ -356,7 +356,11 @@ def prune(conn, cfg, now: float) -> None:
 
 def run(conn, cfg, helix, now: float | None = None, if_due: bool = False, clips: bool | None = None) -> dict:
     """One timer run: a sample when due, the daily clips when due, then pruning."""
+    from . import server_config
+    cfg = server_config.effective(conn, cfg)
     now = now or time.time()
+    if not automation.allowed(conn, "discovery", cfg):
+        return {"skipped": "streamer discovery is paused"}
     out: dict = {}
     from . import profiles
 
@@ -509,15 +513,20 @@ def table(conn, cfg, days: float = 7, now: float | None = None, category: str | 
     hrs = [m["hours"] for m in scored]
     vws = [math.log10(1 + m["viewers"]) for m in scored]
     mos = [float(m["moments"]) for m in scored]
+    factors = ([('moments', 'Clip moments', 0.6), ('viewers', 'Typical viewers', 0.4)] if early else
+               [('moments', 'Clip moments per hour', float(sc['w_moments'])),
+                ('hours', 'Hours streamed', float(sc['w_hours'])),
+                ('free', 'Recorder availability', float(sc['w_free'])),
+                ('viewers', 'Typical viewers', float(sc['w_viewers']))])
+    total_weight = max(1e-9, sum(w for _, _, w in factors))
+    model = [{"key": key, "label": label, "weight": weight / total_weight} for key, label, weight in factors]
     for m in scored:
-        if early:
-            s = 0.6 * _pct(float(m["moments"]), mos) + 0.4 * _pct(math.log10(1 + m["viewers"]), vws)
-        else:
-            free = m["free_share"] if m["free_share"] is not None else 0.0
-            s = (float(sc["w_moments"]) * _pct(m["moments_per_h"] or 0.0, mph) + float(sc["w_hours"]) * _pct(m["hours"], hrs)
-                 + float(sc["w_free"]) * free + float(sc["w_viewers"]) * _pct(math.log10(1 + m["viewers"]), vws))
-            s /= max(1e-9, sum(float(sc[k]) for k in ("w_moments", "w_hours", "w_free", "w_viewers")))
-        m["score"] = round(100 * s)
+        values = {"moments": _pct(float(m["moments"]), mos) if early else _pct(m["moments_per_h"] or 0.0, mph),
+                  "hours": _pct(m["hours"], hrs), "free": m["free_share"] or 0.0,
+                  "viewers": _pct(math.log10(1 + m["viewers"]), vws)}
+        m["score_parts"] = [{**part, "value": values[part["key"]],
+                             "points": 100 * part["weight"] * values[part["key"]]} for part in model]
+        m["score"] = round(sum(part["points"] for part in m["score_parts"]))
 
     def card(m: dict) -> dict:
         u = users.get(m["login"])
@@ -552,6 +561,7 @@ def table(conn, cfg, days: float = 7, now: float | None = None, category: str | 
         "sampling_since": first, "updated_at": last_t, "clips_at": clips_last.get("t"),
         "error": ({"t": last_err["t"], "error": last_err["err"]} if last_err and (not last_t or last_err["t"] > last_t) else None),
         "slots": int(cfg["capture"]["max_recordings"]), "considered": len([m for m in scored if eligible(m)]),
+        "score_model": model, "score_cohort": len(scored),
         "suggestions": shown, "watched": mine,
         "hidden": [{"login": k, "name": (users[k]["name"] if k in users else k), "at": v["at"]}
                    for k, v in sorted(hidden.items(), key=lambda kv: -kv[1]["at"])],

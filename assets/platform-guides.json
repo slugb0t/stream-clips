@@ -1,0 +1,215 @@
+{
+  "checked": "2026-11-30",
+  "permissions": [
+    "instagram_basic",
+    "instagram_content_publish",
+    "instagram_manage_insights",
+    "pages_show_list",
+    "pages_read_engagement",
+    "pages_manage_posts",
+    "pages_manage_engagement",
+    "read_insights"
+  ],
+  "platforms": [
+    {
+      "key": "instagram",
+      "name": "Instagram",
+      "icon": "i-lucide-instagram",
+      "mode": "native",
+      "summary": "Publish Reels and sync their results after host setup.",
+      "requirements": [
+        "Instagram Business or Creator account linked to a Facebook Page for this app's login flow.",
+        "A Meta developer app using the existing Facebook Login route, plus access to the linked accounts."
+      ],
+      "steps": [
+        {
+          "title": "Prepare the accounts",
+          "text": "Link the professional Instagram account to your Facebook Page. In your Meta app, grant access to that Page and Instagram account."
+        },
+        {
+          "title": "Authorize on the service host",
+          "text": "Generate a user token for your Meta app in Graph API Explorer, using the permissions below. Run clips ig login and enter the app ID, app secret, and user token in its hidden prompts."
+        },
+        {
+          "title": "Check access and enable publishing",
+          "text": "Run clips ig status. Enable Instagram in the host configuration with automatic publishing off for an initial manual publish."
+        },
+        {
+          "title": "Choose your schedule",
+          "text": "Once a manual publish works, choose approved-only or approved-plus-auto-picked publishing on the host, or use Posting while away. The master and Publishing switches must allow it."
+        }
+      ],
+      "commands": [
+        "clips ig login",
+        "clips ig status"
+      ],
+      "config": "[instagram]\nenabled = true\nauto_publish = \"off\"",
+      "limits": [
+        "Personal Instagram accounts are not supported by this publishing API.",
+        "This app uses Page-linked Facebook Login. Meta also offers other login flows, but they are not implemented here.",
+        "An app for your own managed accounts may use Standard Access; serving other people outside your app roles requires the appropriate Advanced Access, review, and verification.",
+        "Connection setup does not enable publishing. Rate limits and account authorization can still prevent a post."
+      ],
+      "workaround": "For a personal account or incomplete Meta setup, copy the post text and share or download the video from Queue, then upload it in Instagram.",
+      "metrics": "Connected Instagram post metrics sync automatically. Manually posted clips need a post link for matching, or numbers entered in Results.",
+      "links": [
+        {
+          "label": "Facebook Login route used by this app",
+          "url": "https://developers.facebook.com/documentation/instagram-platform/instagram-api-with-facebook-login/"
+        },
+        {
+          "label": "Meta account and access requirements",
+          "url": "https://developers.facebook.com/documentation/instagram-platform/overview/"
+        },
+        {
+          "label": "Instagram publishing requirements",
+          "url": "https://developers.facebook.com/documentation/instagram-platform/content-publishing/"
+        }
+      ]
+    },
+    {
+      "key": "facebook",
+      "name": "Facebook",
+      "icon": "i-lucide-facebook",
+      "mode": "native",
+      "summary": "Publish Reels to the linked Facebook Page and sync results.",
+      "requirements": [
+        "A Facebook Page where you can create content, rather than a personal profile.",
+        "For this app, the Page must be linked to an Instagram professional account so the shared login can discover it."
+      ],
+      "steps": [
+        {
+          "title": "Use the shared Meta connection",
+          "text": "Follow the Instagram setup for the Page and linked professional account. clips ig login saves the shared Page credential for both platforms."
+        },
+        {
+          "title": "Check the Facebook Page",
+          "text": "Run clips fb status and verify that it identifies the intended Page. The token must include Page publishing permissions."
+        },
+        {
+          "title": "Enable Facebook separately",
+          "text": "Set Facebook publishing on in the host configuration. Keep automatic publishing off until one manual publish succeeds."
+        },
+        {
+          "title": "Choose your schedule",
+          "text": "Facebook has its own automatic publishing mode and spacing. Use the master and Publishing switches to pause new uploads."
+        }
+      ],
+      "commands": [
+        "clips ig login",
+        "clips fb status"
+      ],
+      "config": "[facebook]\nenabled = true\nauto_publish = \"off\"",
+      "limits": [
+        "The Reels API publishes to Pages, not personal profiles.",
+        "Meta currently limits this endpoint to 30 API-published Reels per Page in a rolling 24 hours.",
+        "The linked Instagram requirement comes from this app's shared login. It is not a requirement for every Facebook API integration."
+      ],
+      "workaround": "Without the shared connection, share or download the video from Queue and upload it using Facebook's own controls for your chosen Page or profile.",
+      "metrics": "Connected Facebook post metrics sync automatically. Manually entered results are also supported.",
+      "links": [
+        {
+          "label": "Facebook Reels publishing",
+          "url": "https://developers.facebook.com/documentation/video-api/guides/reels-publishing/"
+        },
+        {
+          "label": "Meta account and access requirements",
+          "url": "https://developers.facebook.com/documentation/instagram-platform/overview/"
+        }
+      ]
+    },
+    {
+      "key": "youtube",
+      "name": "YouTube Shorts",
+      "icon": "i-lucide-youtube",
+      "mode": "manual",
+      "summary": "Share or download from Queue, then upload in YouTube.",
+      "requirements": [
+        "A YouTube channel you can upload to. No Google API credentials are needed for this app's manual workflow."
+      ],
+      "steps": [
+        {
+          "title": "Export the clip",
+          "text": "Approve a clip, open Queue, and copy its post text. Share the video if YouTube appears as a share target, or download it."
+        },
+        {
+          "title": "Upload in YouTube",
+          "text": "Use YouTube Studio on desktop or the YouTube app on mobile. Add the title, description, audience, and visibility, then publish or schedule there."
+        },
+        {
+          "title": "Track the result",
+          "text": "On the clip's Posting section, record Posted on YouTube and its link. Add its performance numbers in Results."
+        }
+      ],
+      "commands": [],
+      "config": "",
+      "limits": [
+        "This app has no YouTube login, automatic upload, scheduling, or metrics connector yet.",
+        "Square or vertical uploads up to three minutes can qualify as Shorts.",
+        "Shorts over one minute with an active copyright claim are blocked globally."
+      ],
+      "workaround": "Use YouTube's own upload and scheduling controls after exporting. Google offers an upload API, but adding credentials here will not create a connector.",
+      "metrics": "Enter YouTube numbers manually or use screenshot reading. This app does not sync YouTube analytics.",
+      "links": [
+        {
+          "label": "YouTube Shorts eligibility",
+          "url": "https://support.google.com/youtube/answer/15424877?hl=en"
+        },
+        {
+          "label": "Upload in YouTube Studio",
+          "url": "https://support.google.com/youtube/answer/57407?hl=en"
+        },
+        {
+          "label": "YouTube API quotas and audits",
+          "url": "https://developers.google.com/youtube/data/guides/quota_and_compliance_audits"
+        }
+      ]
+    },
+    {
+      "key": "tiktok",
+      "name": "TikTok",
+      "icon": "i-lucide-music-2",
+      "mode": "manual",
+      "summary": "Finish publishing in TikTok after sharing or downloading.",
+      "requirements": [
+        "A TikTok account and access to the TikTok app or website. This app does not ask for TikTok credentials."
+      ],
+      "steps": [
+        {
+          "title": "Prepare the handoff",
+          "text": "Approve a clip, open Queue, and copy its post text. Use Share if TikTok is offered by your device; otherwise download the video."
+        },
+        {
+          "title": "Finish in TikTok",
+          "text": "Upload the saved video, paste the caption, review sound, privacy, and disclosures, then publish in TikTok."
+        },
+        {
+          "title": "Track the result",
+          "text": "Record Posted on TikTok and its link in the clip's Posting section. Add numbers or a screenshot in Results."
+        }
+      ],
+      "commands": [],
+      "config": "",
+      "limits": [
+        "No TikTok connector is implemented here. Unaudited Direct Post clients are restricted to private posts.",
+        "An audited integration must meet TikTok's creator-control and intended-use rules; a private uploader utility or arbitrary cross-platform copying is not an approved use case."
+      ],
+      "workaround": "Use manual sharing or upload now. TikTok also offers an approved upload-to-inbox API where the creator finishes the post in TikTok, but that connector is not implemented here.",
+      "metrics": "Enter TikTok numbers manually or use screenshot reading. This app does not sync TikTok analytics.",
+      "links": [
+        {
+          "label": "TikTok Direct Post access",
+          "url": "https://developers.tiktok.com/docs/en/content-posting-api-get-started"
+        },
+        {
+          "label": "TikTok sharing and app requirements",
+          "url": "https://developers.tiktok.com/docs/en/content-sharing-guidelines"
+        },
+        {
+          "label": "TikTok upload-to-inbox flow",
+          "url": "https://developers.tiktok.com/docs/en/content-posting-api-get-started-upload-content"
+        }
+      ]
+    }
+  ]
+}

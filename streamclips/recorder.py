@@ -17,7 +17,7 @@ import time
 from collections import deque
 from pathlib import Path
 
-from . import db
+from . import automation, db
 from .config import Config
 
 log = logging.getLogger("clips.record")
@@ -139,7 +139,7 @@ class Recorder:
                 self.beat("disabled")
                 time.sleep(30)
                 continue
-            if ch["desired_capture"] and ch["live"] and ch["stream_id"]:
+            if automation.allowed(self.conn, "recording", self.cfg) and ch["desired_capture"] and ch["live"] and ch["stream_id"]:
                 try:
                     reason = self.record(ch["stream_id"])
                     backoff = 5.0
@@ -209,7 +209,7 @@ class Recorder:
                 if now - last_check >= float(self.cap["desired_poll_s"]):
                     last_check = now
                     ch = self.channel()
-                    if not ch["desired_capture"]:
+                    if not automation.allowed(self.conn, "recording", self.cfg) or not ch["desired_capture"]:
                         raise StopRecording("not_desired")
                     if ch["stream_id"] and ch["stream_id"] != stream_id:
                         raise StopRecording("stream_changed")
