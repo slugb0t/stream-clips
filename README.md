@@ -69,6 +69,7 @@ Changes are listed in [CHANGELOG.md](CHANGELOG.md).
 
 To cite the project, use [CITATION.cff](CITATION.cff) or GitHub's **Cite this repository**
 button. [codemeta.json](codemeta.json) contains metadata for software catalogs.
+To cite or install a fixed version, pick one from the [releases](https://github.com/slugb0t/stream-clips/releases).
 
 [MIT License](LICENSE). The Montserrat fonts use the
 [SIL Open Font License 1.1](assets/fonts/OFL-Montserrat.txt).

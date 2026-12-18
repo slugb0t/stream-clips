@@ -95,14 +95,16 @@ One line: `type: :gitmoji: Capitalized subject`, where the [gitmoji](https://git
 
 ## Releases (maintainers)
 
-Versions follow [Semantic Versioning](https://semver.org): `MAJOR.MINOR.PATCH`. Tagged releases are the fixed versions to cite.
+Versions follow [Semantic Versioning](https://semver.org): `MAJOR.MINOR.PATCH`. Tagged releases are the fixed versions to cite or install.
 
-1. In `CHANGELOG.md`, rename **Unreleased** to the version and today's date, and start a new empty **Unreleased**.
-2. In `CITATION.cff`, set `version` and `date-released`.
+1. In `CHANGELOG.md`, rename **Unreleased** to `[X.Y.Z] - YYYY-MM-DD`, start a new empty **Unreleased**, and update the links at the bottom.
+2. In `CITATION.cff`, set `version` and `date-released`. Set the same version in `streamclips/__init__.py`.
 3. In `codemeta.json`, set `version` and `dateModified` (and `datePublished` on the first release).
-4. Commit with `chore: :bookmark: Release vX.Y.Z`, then tag it `vX.Y.Z` and push the tag.
-5. Make a GitHub release from the tag, with the changelog section as its notes.
-6. Once the repository is public, Zenodo archives each release and gives it a DOI. Add the DOI to `CITATION.cff` (`doi`), `codemeta.json` (`identifier`) and the README.
+4. Commit with `chore: :hammer: Release X.Y.Z` and merge it into `main`.
+5. Tag the merge and push the tag: `git tag -a vX.Y.Z -m "stream-clips vX.Y.Z" && git push origin vX.Y.Z`.
+6. Make a GitHub release from the tag, with the changelog section as its notes.
+
+Releases have no DOI yet. Once one does, add it to `CITATION.cff` (`doi`), `codemeta.json` (`identifier`) and the README.
 
 ## License
 
