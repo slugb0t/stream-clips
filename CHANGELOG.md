@@ -4,6 +4,8 @@ All notable changes to this project are listed here. The format follows [Keep a 
 
 ## [Unreleased]
 
+## [0.1.0] - 2026-12-18
+
 ### Added
 
 - A separate VitePress documentation repository with user, operations, and developer guides, local search, and a shorter app README.
@@ -55,4 +57,5 @@ All notable changes to this project are listed here. The format follows [Keep a 
 - Shouting and screaming in captions, and picking caption options, including quoted ones.
 - iPhone zoom no longer sticks on the review site.
 
-[Unreleased]: https://github.com/slugb0t/stream-clips/commits/main
+[Unreleased]: https://github.com/slugb0t/stream-clips/compare/v0.1.0...HEAD
+[0.1.0]: https://github.com/slugb0t/stream-clips/releases/tag/v0.1.0
