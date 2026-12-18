@@ -101,7 +101,7 @@ Versions follow [Semantic Versioning](https://semver.org): `MAJOR.MINOR.PATCH`. 
 2. In `CITATION.cff`, set `version` and `date-released`. Set the same version in `streamclips/__init__.py`.
 3. In `codemeta.json`, set `version` and `dateModified` (and `datePublished` on the first release).
 4. Commit with `chore: :hammer: Release X.Y.Z` and merge it into `main`.
-5. Tag that merge commit and push the tag: `git fetch origin && git tag -a vX.Y.Z -m "stream-clips vX.Y.Z" <merge commit> && git push origin vX.Y.Z`. `git log --oneline --first-parent -5 origin/main` shows the commit. Name it, so nothing merged later gets into the release.
+5. Tag that merge commit and push the tag: `git fetch origin && git tag -a vX.Y.Z -m "stream-clips vX.Y.Z" <merge commit> && git push origin vX.Y.Z`. `git log -1 --oneline --first-parent -S"X.Y.Z" origin/main -- CITATION.cff` finds it: the commit that set the version. Name it in the tag command, so nothing merged later gets into the release.
 6. Make a GitHub release from the tag, with the changelog section as its notes.
 
 Releases have no DOI yet. Once one does, add it to `CITATION.cff` (`doi`), `codemeta.json` (`identifier`) and the README.
