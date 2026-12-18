@@ -8,9 +8,13 @@ abstract: >-
   with local speech recognition and a local language model, for review on a private site
   and optional posting to Instagram and Facebook Reels.
 authors:
-  - alias: slugb0t
-    website: "https://github.com/slugb0t"
+  - family-names: Portillo
+    given-names: Dorian
+    alias: slugb0t
+    website: "https://dorianportillo.dev"
 repository-code: "https://github.com/slugb0t/stream-clips"
+version: "0.1.0"
+date-released: "2026-12-18"
 license: MIT
 keywords:
   - twitch
