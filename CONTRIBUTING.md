@@ -98,10 +98,10 @@ One line: `type: :gitmoji: Capitalized subject`, where the [gitmoji](https://git
 Versions follow [Semantic Versioning](https://semver.org): `MAJOR.MINOR.PATCH`. Tagged releases are the fixed versions to cite or install.
 
 1. In `CHANGELOG.md`, rename **Unreleased** to `[X.Y.Z] - YYYY-MM-DD`, start a new empty **Unreleased**, and update the links at the bottom.
-2. In `CITATION.cff`, set `version` and `date-released`. Set the same version in `streamclips/__init__.py`.
+2. In `CITATION.cff`, set `version: "X.Y.Z"` and `date-released`. Set the same version in `streamclips/__init__.py`.
 3. In `codemeta.json`, set `version` and `dateModified` (and `datePublished` on the first release).
 4. Commit with `chore: :hammer: Release X.Y.Z` and merge it into `main`.
-5. Tag that merge commit and push the tag: `git fetch origin && git tag -a vX.Y.Z -m "stream-clips vX.Y.Z" <merge commit> && git push origin vX.Y.Z`. `git log -1 --oneline --first-parent -S"X.Y.Z" origin/main -- CITATION.cff` finds it: the commit that set the version. Name it in the tag command, so nothing merged later gets into the release.
+5. Tag that merge commit and push the tag: `git fetch origin && git tag -a vX.Y.Z -m "stream-clips vX.Y.Z" <merge commit> && git push origin vX.Y.Z`. `git log --reverse --oneline --first-parent -S'version: "X.Y.Z"' origin/main -- CITATION.cff | head -n 1` finds it: the commit that first set the version. Name it in the tag command, so nothing merged later gets into the release.
 6. Make a GitHub release from the tag, with the changelog section as its notes.
 
 Releases have no DOI yet. Once one does, add it to `CITATION.cff` (`doi`), `codemeta.json` (`identifier`) and the README.
