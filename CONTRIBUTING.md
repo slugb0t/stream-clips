@@ -25,7 +25,7 @@ pnpm --dir web install
 
 You do not need a GPU, a Twitch account or a Meta app to work on most of the code. The tests use fakes for Twitch, the Graph API and the caption model.
 
-Without an NVIDIA GPU, `requirements.txt` may not install. `pip install requests websockets pillow` is enough for the unit tests; the ones that need the GPU, ffmpeg or the models skip.
+Without an NVIDIA GPU, `requirements.txt` may not install. `pip install -c requirements.txt requests websockets pillow numpy` is enough for the unit tests, at the pinned versions; the ones that need the GPU, ffmpeg or the models skip.
 
 ## Check your change
 
@@ -36,6 +36,8 @@ python -m unittest discover -s tests   # tests that need the GPU, ffmpeg or mode
 pnpm --dir web test                    # when the review site changed
 pnpm --dir web typecheck               # when the review site changed
 ```
+
+CI runs these on every pull request and every push to `main`, with the test packages above, and also builds the review site (`pnpm --dir web generate`).
 
 `tests/synthetic_pipeline.py` is an end-to-end check with a fake live stream. It needs ffmpeg and the GPU, so run it on a service host when you change recording, timing or rendering.
 

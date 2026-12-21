@@ -4,6 +4,10 @@ All notable changes to this project are listed here. The format follows [Keep a 
 
 ## [Unreleased]
 
+### Added
+
+- Checks on every pull request and push to `main`: the Python unit tests, and the review site's install, tests, typecheck and build.
+
 ### Security
 
 - Web build tools: cross-spawn 7.1.2, node-forge 1.4.5 and tar 7.5.24, for published security advisories.
