@@ -10,18 +10,18 @@
     "test": "vitest run"
   },
   "dependencies": {
-    "@fontsource-variable/inter": "5.3.0",
-    "@fontsource-variable/montserrat": "5.3.0",
-    "@nuxt/ui": "4.13.0",
-    "@vueuse/core": "^14.4.0",
-    "nuxt": "4.6.4",
+    "@fontsource-variable/inter": "5.3.2",
+    "@fontsource-variable/montserrat": "5.3.1",
+    "@nuxt/ui": "4.13.3",
+    "@vueuse/core": "^15.1.0",
+    "nuxt": "4.7.1",
     "tailwindcss": "4.3.5",
-    "vue": "3.5.46"
+    "vue": "3.5.48"
   },
   "devDependencies": {
-    "@iconify-json/lucide": "1.2.157",
-    "typescript": "6.0.3",
-    "vitest": "5.1.1",
-    "vue-tsc": "3.3.14"
+    "@iconify-json/lucide": "1.2.168",
+    "typescript": "7.1.2",
+    "vitest": "5.1.2",
+    "vue-tsc": "3.4.3"
   }
 }
