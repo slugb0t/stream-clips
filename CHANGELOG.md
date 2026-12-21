@@ -4,6 +4,10 @@ All notable changes to this project are listed here. The format follows [Keep a 
 
 ## [Unreleased]
 
+### Security
+
+- Web build tools: cross-spawn 7.1.2, node-forge 1.4.5 and tar 7.5.24, for published security advisories.
+
 ## [0.1.0] - 2026-12-18
 
 ### Added
