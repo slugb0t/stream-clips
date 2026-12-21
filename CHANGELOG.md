@@ -6,7 +6,7 @@ All notable changes to this project are listed here. The format follows [Keep a 
 
 ### Added
 
-- Checks on every pull request and push to `main`: the Python unit tests, and the review site's install, tests, typecheck and build.
+- Checks on every pull request and push to `main`: the Python unit tests, and the review site's install, tests, typecheck and build. Dependabot keeps the workflow's actions up to date.
 
 ### Security
 
