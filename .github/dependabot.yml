@@ -35,3 +35,8 @@ updates:
     groups:
       web:
         patterns: ["*"]
+    ignore:
+      # vue-tsc (Volar) cannot load TypeScript 7 yet, so the typecheck fails with it.
+      # Remove this once vue-tsc supports TypeScript 7.
+      - dependency-name: typescript
+        update-types: ["version-update:semver-major"]

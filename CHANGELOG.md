@@ -8,6 +8,10 @@ All notable changes to this project are listed here. The format follows [Keep a 
 
 - Checks on every pull request and push to `main`: the Python unit tests, and the review site's install, tests, typecheck and build. Dependabot keeps the workflow's actions up to date.
 
+### Changed
+
+- Review site dependencies updated: Nuxt 4.7.1, Nuxt UI 4.13.3, VueUse 15.1.0, Lucide icons 1.2.168 and Vitest 5.1.2. TypeScript stays on 6 until vue-tsc supports 7.
+
 ### Security
 
 - Web build tools: cross-spawn 7.1.2, node-forge 1.4.5 and tar 7.5.24, for published security advisories.

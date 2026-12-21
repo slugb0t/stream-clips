@@ -63,7 +63,7 @@ CI runs these on every pull request and every push to `main`, with the test pack
 
 The documentation site lives in the separate `stream-clip-docs` repository, alongside
 this checkout. The review app lives in `web/`.
-Use the latest Node LTS (currently 26; Node 24 is also supported) and pnpm 12.23.0:
+Use the latest Node LTS (currently 26; Node 24.15 or newer also works) and pnpm 12.23.0:
 
 ```bash
 cd ../stream-clip-docs
