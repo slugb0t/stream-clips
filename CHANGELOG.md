@@ -13,6 +13,7 @@ All notable changes to this project are listed here. The format follows [Keep a 
 
 - Review site dependencies updated: Nuxt 4.7.1, Nuxt UI 4.13.3, VueUse 15.1.0, Lucide icons 1.2.168 and Vitest 5.1.2. TypeScript stays on 6 until vue-tsc supports 7.
 - Python packages updated: ctranslate2 4.9.4 and MediaPipe 1.5.0.
+- Review site patch updates: Vue 3.5.48, vue-tsc 3.4.3, and the Inter 5.3.2 and Montserrat 5.3.1 fonts.
 
 ### Security
 
