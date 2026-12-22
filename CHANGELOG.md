@@ -15,7 +15,8 @@ All notable changes to this project are listed here. The format follows [Keep a 
 
 ### Security
 
-- Web build tools: cross-spawn 7.1.2, node-forge 1.4.5 and tar 7.5.24, for published security advisories.
+- Web build tools: cross-spawn 7.1.2 and node-forge 1.4.5, for published security advisories.
+- Web build tools: tar 8.1.10 and minimatch 11.0.19, for published security advisories. Nuxt's server file tracer still asks for tar 7 and minimatch 10, so pnpm overrides lift them until it catches up.
 
 ## [0.1.0] - 2026-12-18
 
