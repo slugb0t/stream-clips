@@ -70,7 +70,9 @@ class WhisperTest(unittest.TestCase):
                 wf.setframerate(asr.SR)
                 wf.writeframes(pcm.tobytes())
             out = a.transcribe(path)
-        self.assertEqual(a.model.transcribe.call_count, 2)  # the filtered pass and the gap pass
+        # The filtered pass, then the gap pass without the filter
+        modes = [c.kwargs.get("vad_filter") for c in a.model.transcribe.call_args_list]
+        self.assertEqual(modes, [True, False])
         self.assertEqual(out["language"], "en")
         self.assertAlmostEqual(out["duration"], 3.0, places=1)
         self.assertIsInstance(out["segments"], list)
