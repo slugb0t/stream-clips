@@ -1,3 +1,8 @@
 allowBuilds:
   esbuild: true
   vue-demi: false
+# Security fixes the packages that pull these in don't allow yet (nitropack's file tracer uses
+# tar 7 and minimatch 10). Only older versions are lifted; remove these once the parents allow them.
+overrides:
+  tar@<8.0.2: ^8.0.2
+  minimatch@<11.0.10: ^11.0.10
