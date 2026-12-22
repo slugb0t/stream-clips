@@ -39,6 +39,8 @@ pnpm --dir web typecheck               # when the review site changed
 
 CI runs these on every pull request and every push to `main`, with the test packages above, and also builds the review site (`pnpm --dir web generate`).
 
+When `requirements.txt` or the code that calls MediaPipe or faster-whisper (`streamclips/layout.py`, `speaker.py`, `asr.py`) changes, a second workflow, ML packages, installs them on CPU and runs `tests/test_ml_packages.py`: our real calls into them on tiny inputs, so an update that renames or removes something we use fails there. It skips elsewhere; the file's docstring shows how to run it locally.
+
 `tests/synthetic_pipeline.py` is an end-to-end check with a fake live stream. It needs ffmpeg and the GPU, so run it on a service host when you change recording, timing or rendering.
 
 ## Rules for the code

@@ -1,0 +1,70 @@
+# Our real calls into MediaPipe and faster-whisper (CTranslate2): tests/test_ml_packages.py.
+# The CI workflow's unit tests use fakes for these packages, and installing them takes a while, so
+# this runs only when their pins in requirements.txt or the code that calls them changes. CPU
+# only: the CUDA libraries stay out.
+name: ML packages
+
+on:
+  pull_request:
+    paths:
+      - requirements.txt
+      - streamclips/asr.py
+      - streamclips/layout.py
+      - streamclips/speaker.py
+      - tests/test_ml_packages.py
+      - .github/workflows/ml-packages.yml
+  push:
+    branches: [main]
+    paths:
+      - requirements.txt
+      - streamclips/asr.py
+      - streamclips/layout.py
+      - streamclips/speaker.py
+      - tests/test_ml_packages.py
+      - .github/workflows/ml-packages.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  # MediaPipe's face landmarker model (float16, version 1) from Google's model storage
+  FACE_MODEL_URL: https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task
+
+jobs:
+  ml:
+    name: ML packages
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.13' # Debian 13's python3, as on the service host
+          cache: pip
+          cache-dependency-path: requirements.txt
+      # MediaPipe loads EGL, GLES and GL even for CPU inference (see requirements.txt)
+      - name: Install system libraries
+        run: sudo apt-get update -q && sudo apt-get install -y -q --no-install-recommends libegl1 libgles2 libgl1
+      - name: Install the packages at their pinned versions
+        run: python -m pip install -c requirements.txt numpy requests websockets pillow faster-whisper ctranslate2 mediapipe
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/models
+          key: ml-models-face-float16-1-whisper-tiny
+      - name: Download the face model
+        run: |
+          mkdir -p ~/models
+          [ -s ~/models/face_landmarker.task ] || curl -fsSL --retry 3 -o ~/models/face_landmarker.task "$FACE_MODEL_URL"
+      - name: Run our calls into the packages
+        run: |
+          export CLIPS_TEST_FACE_MODEL="$HOME/models/face_landmarker.task" CLIPS_TEST_MODEL_DIR="$HOME/models/whisper"
+          python -m unittest -v tests.test_ml_packages
+        env:
+          CLIPS_ML_TESTS: '1'
