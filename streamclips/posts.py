@@ -78,7 +78,13 @@ def tags_for(login: str, extra: list[str], pcfg: dict, fixed: list[str] | None =
 
 
 _DOUBLE_QUOTES = "\"“”"
-_NUMBERED = re.compile(r"^\s*(?:\d{1,2}[.)]|[-\u2022*])\s+")
+_NUMBERED = re.compile(r"^\s*(?:\d{1,2}[.)]|[-+\u2022*])\s+")
+_ELISION = re.compile(r"'(?:\d|em\b|cause\b|til\b|bout\b|round\b|n\b)", re.I)  # '90s, 'em, 'cause
+_CLOSING_APOSTROPHE = re.compile(r"(?<!\w)'|'(?!\w)")  # not one inside a word like he's
+
+
+def _double_quotes(t: str) -> int:
+    return sum(t.count(q) for q in _DOUBLE_QUOTES)
 
 
 def _trim_quotes(t: str) -> str:
@@ -87,12 +93,12 @@ def _trim_quotes(t: str) -> str:
     while (len(t) >= 2 and t[0] in _DOUBLE_QUOTES + "'" and t[-1] in _DOUBLE_QUOTES + "'"
            and not any(q in t[1:-1] for q in _DOUBLE_QUOTES)):
         t = t[1:-1].strip()
-    if sum(t.count(q) for q in _DOUBLE_QUOTES) % 2:
+    if _double_quotes(t) % 2:
         if t[:1] in _DOUBLE_QUOTES:
             t = t[1:].lstrip()
         elif t[-1:] in _DOUBLE_QUOTES:
             t = t[:-1].rstrip()
-    if t.startswith("'") and t.count("'") == 1:
+    if t.startswith("'") and not _ELISION.match(t) and not _CLOSING_APOSTROPHE.search(t, 1):
         t = t[1:].lstrip()
     return t
 
@@ -105,8 +111,11 @@ def sanitize_caption(text: str, rcfg: dict, max_chars: int) -> str:
     t = re.sub(r"\s+([,.!?])", r"\1", t)
     t = caption_text.clean_text(t, rcfg)
     if len(t) > max_chars:
-        cut = t[:max_chars].rsplit(" ", 1)[0]
-        t = cut.rstrip(",;: ")
+        cut = t[:max_chars].rsplit(" ", 1)[0].rstrip(",;: ")
+        if _double_quotes(cut) % 2 and not _double_quotes(t) % 2:  # the closing quote was cut off
+            i = max(cut.rfind(q) for q in _DOUBLE_QUOTES)
+            cut = re.sub(r"\s{2,}", " ", cut[:i] + cut[i + 1:]).strip()
+        t = cut
     return t
 
 
