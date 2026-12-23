@@ -48,6 +48,17 @@ class CaptionCleanupTest(unittest.TestCase):
         self.assertEqual(posts.sanitize_caption("'he's not ready'", RCFG, 90), "he's not ready")
         self.assertEqual(posts.sanitize_caption("the players' reaction", RCFG, 90), "the players' reaction")
 
+    def test_leading_apostrophes(self):
+        self.assertEqual(posts.sanitize_caption("'he's not ready", RCFG, 90), "he's not ready")
+        for text in ("'90s kids remember this", "'cause he said so", "'quoted' - the streamer"):
+            self.assertEqual(posts.sanitize_caption(text, RCFG, 90), text)
+
+    def test_cut_never_leaves_half_a_quote(self):
+        out = posts.sanitize_caption('"I am genuinely tweaking right now chat" - caseoh', RCFG, 25)
+        self.assertEqual(out, "I am genuinely tweaking")
+        out = posts.sanitize_caption('caseoh said "I am genuinely tweaking right now"', RCFG, 30)
+        self.assertEqual(out, "caseoh said I am genuinely")
+
 
 class CaptionOptionsTest(unittest.TestCase):
     def test_drops_list_numbers(self):
@@ -57,6 +68,10 @@ class CaptionOptionsTest(unittest.TestCase):
         self.assertEqual(out, ["Lucia just hit her with 'is it waxed' \U0001F480",
                                '"I had mass saliva in my mouth" chat lost it',
                                "gta 6 npc conversations are unhinged"])
+
+    def test_drops_bullets(self):
+        out = posts.caption_options(["+ he was not ready", "+ chat saw it first", "- nobody warned him"], RCFG, 90)
+        self.assertEqual(out, ["he was not ready", "chat saw it first", "nobody warned him"])
 
     def test_keeps_a_single_number_that_starts_a_caption(self):
         out = posts.caption_options(["10. would not recommend", "he was not ready"], RCFG, 90)
