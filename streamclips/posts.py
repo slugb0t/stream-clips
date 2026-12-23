@@ -77,17 +77,66 @@ def tags_for(login: str, extra: list[str], pcfg: dict, fixed: list[str] | None =
     return out[: int(pcfg["max_tags"])]
 
 
+_DOUBLE_QUOTES = "\"“”"
+_NUMBERED = re.compile(r"^\s*(?:\d{1,2}[.)]|[-+\u2022*])\s+")
+_ELISION = re.compile(r"'(?:\d|em\b|cause\b|til\b|bout\b|round\b|n\b)", re.I)  # '90s, 'em, 'cause
+_CLOSING_APOSTROPHE = re.compile(r"(?<!\w)'|'(?!\w)")  # not one inside a word like he's
+
+
+def _double_quotes(t: str) -> int:
+    return sum(t.count(q) for q in _DOUBLE_QUOTES)
+
+
+def _trim_quotes(t: str) -> str:
+    """Drop quote marks around the whole caption or left unpaired at either end, but keep a
+    quoted line that only opens the caption ("I can fly" - Jerma, right before the landing)."""
+    while (len(t) >= 2 and t[0] in _DOUBLE_QUOTES + "'" and t[-1] in _DOUBLE_QUOTES + "'"
+           and not any(q in t[1:-1] for q in _DOUBLE_QUOTES)):
+        t = t[1:-1].strip()
+    if _double_quotes(t) % 2:
+        if t[:1] in _DOUBLE_QUOTES:
+            t = t[1:].lstrip()
+        elif t[-1:] in _DOUBLE_QUOTES:
+            t = t[:-1].rstrip()
+    if t.startswith("'") and not _ELISION.match(t) and not _CLOSING_APOSTROPHE.search(t, 1):
+        t = t[1:].lstrip()
+    return t
+
+
 def sanitize_caption(text: str, rcfg: dict, max_chars: int) -> str:
     t = re.sub(r"\s*[\u2014\u2013]\s*", ", ", text or "")
     t = re.sub(r"https?://\S+|www\.\S+", "", t)
     t = re.sub(r"(?<!\w)[#@]\w+", "", t)
-    t = re.sub(r"\s+", " ", t).strip().strip("\"'“”").strip()
+    t = _trim_quotes(re.sub(r"\s+", " ", t).strip()).strip()
     t = re.sub(r"\s+([,.!?])", r"\1", t)
     t = caption_text.clean_text(t, rcfg)
     if len(t) > max_chars:
-        cut = t[:max_chars].rsplit(" ", 1)[0]
-        t = cut.rstrip(",;: ")
+        cut = t[:max_chars].rsplit(" ", 1)[0].rstrip(",;: ")
+        if _double_quotes(cut) % 2 and not _double_quotes(t) % 2:  # the closing quote was cut off
+            i = max(cut.rfind(q) for q in _DOUBLE_QUOTES)
+            cut = re.sub(r"\s{2,}", " ", cut[:i] + cut[i + 1:]).strip()
+        t = cut
     return t
+
+
+def caption_options(captions: list, rcfg: dict, max_chars: int) -> list[str]:
+    """The model's captions as options: list numbers ("1. ...") dropped when the list is
+    numbered, an entry far over the limit (the model's reasoning, not a caption) used only when
+    nothing else is left, then cleaned, with empty and repeated ones dropped."""
+    raw = [c for c in captions if isinstance(c, str)]
+    if sum(bool(_NUMBERED.match(c)) for c in raw) >= 2:
+        raw = [_NUMBERED.sub("", c, count=1) for c in raw]
+
+    def clean(items: list[str]) -> list[str]:
+        options: list[str] = []
+        for c in items:
+            s = sanitize_caption(c, rcfg, max_chars)
+            if s and s not in options:
+                options.append(s)
+        return options
+
+    fits = [c for c in raw if len(" ".join(c.split())) <= 2 * max_chars]
+    return clean(fits) or clean([c for c in raw if c not in fits])
 
 
 def compose(caption: str, hashtags: list[str], login: str, pcfg: dict) -> str:
@@ -544,11 +593,7 @@ class PostService:
                 db.update(self.conn, "posts", "candidate_id", cand["id"], status="regen")
             self.backoff_until = time.time() + 300
             return
-        options = []
-        for c in out.get("captions", []):
-            s = sanitize_caption(c, rcfg, int(pc["max_caption_chars"]))
-            if s and s not in options:
-                options.append(s)
+        options = caption_options(out.get("captions", []), rcfg, int(pc["max_caption_chars"]))
         extra = [t for t in out.get("hashtags", []) if t in game["pool"]]
         tags = tags_for(cand["login"], extra, pc, game["tags"])
         rating = max(1, min(10, int(out.get("rating") or 1)))

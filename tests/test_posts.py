@@ -36,6 +36,63 @@ class CaptionCleanupTest(unittest.TestCase):
         self.assertEqual(out, "one two three")
         self.assertLessEqual(len(out), 16)
 
+    def test_keeps_a_quoted_line_that_opens_the_caption(self):
+        for text in ('"I am genuinely tweaking" - caseoh trying to finish GTA VI',
+                     "\u201cI can fly\u201d - Jerma, right before the landing"):
+            self.assertEqual(posts.sanitize_caption(text, RCFG, 90), text)
+
+    def test_drops_wrapping_and_unpaired_quotes(self):
+        self.assertEqual(posts.sanitize_caption('"he really did that"', RCFG, 90), "he really did that")
+        self.assertEqual(posts.sanitize_caption('"he really did that', RCFG, 90), "he really did that")
+        self.assertEqual(posts.sanitize_caption('he really did that"', RCFG, 90), "he really did that")
+        self.assertEqual(posts.sanitize_caption("'he's not ready'", RCFG, 90), "he's not ready")
+        self.assertEqual(posts.sanitize_caption("the players' reaction", RCFG, 90), "the players' reaction")
+
+    def test_leading_apostrophes(self):
+        self.assertEqual(posts.sanitize_caption("'he's not ready", RCFG, 90), "he's not ready")
+        for text in ("'90s kids remember this", "'cause he said so", "'quoted' - the streamer"):
+            self.assertEqual(posts.sanitize_caption(text, RCFG, 90), text)
+
+    def test_cut_never_leaves_half_a_quote(self):
+        out = posts.sanitize_caption('"I am genuinely tweaking right now chat" - caseoh', RCFG, 25)
+        self.assertEqual(out, "I am genuinely tweaking")
+        out = posts.sanitize_caption('caseoh said "I am genuinely tweaking right now"', RCFG, 30)
+        self.assertEqual(out, "caseoh said I am genuinely")
+
+
+class CaptionOptionsTest(unittest.TestCase):
+    def test_drops_list_numbers(self):
+        out = posts.caption_options(["1. Lucia just hit her with 'is it waxed' \U0001F480",
+                                     '2. "I had mass saliva in my mouth" chat lost it',
+                                     "3. gta 6 npc conversations are unhinged"], RCFG, 90)
+        self.assertEqual(out, ["Lucia just hit her with 'is it waxed' \U0001F480",
+                               '"I had mass saliva in my mouth" chat lost it',
+                               "gta 6 npc conversations are unhinged"])
+
+    def test_drops_bullets(self):
+        out = posts.caption_options(["+ he was not ready", "+ chat saw it first", "- nobody warned him"], RCFG, 90)
+        self.assertEqual(out, ["he was not ready", "chat saw it first", "nobody warned him"])
+
+    def test_keeps_a_single_number_that_starts_a_caption(self):
+        out = posts.caption_options(["10. would not recommend", "he was not ready"], RCFG, 90)
+        self.assertEqual(out, ["10. would not recommend", "he was not ready"])
+
+    def test_skips_reasoning_and_hashtag_lines(self):
+        reason = ("The streamer goes on a passionate, unfiltered rant after burping, and chat erupts. "
+                  "The visual is just a static stream title, so the words carry it. ") * 3
+        out = posts.caption_options(["living unapologetically for 10 seconds", "#gta6clips #twitchclips", reason],
+                                    RCFG, 90)
+        self.assertEqual(out, ["living unapologetically for 10 seconds"])
+
+    def test_cuts_a_long_entry_when_nothing_else_is_left(self):
+        out = posts.caption_options(["#gta6clips", "word " * 60], RCFG, 20)
+        self.assertEqual(len(out), 1)
+        self.assertLessEqual(len(out[0]), 20)
+
+    def test_drops_empty_and_repeated_options(self):
+        out = posts.caption_options(["he was not ready", '"he was not ready"', "", "#gta6"], RCFG, 90)
+        self.assertEqual(out, ["he was not ready"])
+
 
 class HashtagTest(unittest.TestCase):
     def test_fixed_channel_and_extra_tags_capped(self):
