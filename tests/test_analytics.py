@@ -332,6 +332,21 @@ class StoreTest(unittest.TestCase):
         r = self.conn.execute("SELECT status, result FROM stat_reads WHERE id=?", (rid,)).fetchone()
         self.assertEqual((r["status"], json.loads(r["result"])["views"]), ("done", 1500))
 
+    def test_a_model_without_vision_fails_the_read_at_once(self):
+        class Blind:
+            vision = False
+
+            def chat_json(self, *a, **kw):
+                raise AssertionError("asked the model")
+
+        self.clip("c1")
+        img = "data:image/jpeg;base64," + base64.b64encode(JPEG).decode()
+        _, _, rid = analytics.queue_read(self.conn, self.cfg, "c1", img, None)
+        self.assertFalse(analytics.read_step(self.conn, self.cfg, Blind(), {}))
+        r = self.conn.execute("SELECT status, error FROM stat_reads WHERE id=?", (rid,)).fetchone()
+        self.assertEqual(r["status"], "failed")
+        self.assertIn("cannot see images", r["error"])
+
     def test_classic_stats_form_saves_a_snapshot(self):
         from streamclips import postdesk
 

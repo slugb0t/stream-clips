@@ -98,6 +98,18 @@ port = 8090
 # model = "/var/cache/clips/llm/models/Qwen3.8-27B-UD-Q4_K_M.gguf"
 # mmproj = "/var/cache/clips/llm/models/Qwen3.8-27B-mmproj-F16.gguf"
 # idle_unload_s = 600
+# Shared llama.cpp server instead of the local one: clips never starts llama-server then,
+# and waits while the server is away. The key file holds one line (0640 root:clips).
+# Plain http sends the key unencrypted: keep the server on a private network or VPN, or use https.
+# url = "http://<server address>:8080"
+# api_key_file = "/etc/clips/secrets/llm_api_key"
+# model_name = "<model alias>"
+# slot = 1  # always this slot, so other users keep theirs (-1 = the server picks)
+# vision = true  # the server has the vision file (mmproj); false skips images
+# top_p = 0.8  # sampling; unset = the server's default
+# top_k = 20
+# presence_penalty = 1.5
+# defer_max_min = 60  # new drafts wait while another slot is busy, unless a post is due sooner
 
 [posts]
 # goal_enabled = true  # editable, or switch the goal off, in Settings

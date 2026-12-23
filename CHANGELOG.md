@@ -8,9 +8,12 @@ All notable changes to this project are listed here. The format follows [Keep a 
 
 - Checks on every pull request and push to `main`: the Python unit tests, and the review site's install, tests, typecheck and build. Dependabot keeps the workflow's actions up to date.
 - A check of our calls into MediaPipe and faster-whisper, run with the real packages on CPU when their pins or the code that uses them changes. It found that MediaPipe also needs `libgl1`, now listed with the other system packages.
+- Use a shared llama.cpp server: `[llm]` now takes an API key file, a fixed slot, sampling settings and a vision switch, and drafts wait while the server is busy unless a post is due soon. Each answer's speed goes to `llm.log` as one JSON line.
 
 ### Changed
 
+- When the model has no vision (`llm.vision = false`), captions are drafted without the thumbnail, layout checks keep the last layout, and screenshot reads ask for the numbers to be typed, instead of sending images the model cannot read.
+- With a shared server set, a server that is down, loading or slow to answer, or a rejected API key, keeps clips waiting for their drafts instead of marking them failed. A local llama-server is never started in its place.
 - Review site dependencies updated: Nuxt 4.7.1, Nuxt UI 4.13.3, VueUse 15.1.0, Lucide icons 1.2.168 and Vitest 5.1.2. TypeScript stays on 6 until vue-tsc supports 7.
 - Python packages updated: ctranslate2 4.9.4 and MediaPipe 1.5.0.
 - Review site patch updates: Vue 3.5.48, vue-tsc 3.4.3, and the Inter 5.3.2 and Montserrat 5.3.1 fonts.

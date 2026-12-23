@@ -783,6 +783,10 @@ def read_step(conn, cfg, llm, state: dict, now: float | None = None) -> bool:
         msg = state.get("error") or "The caption model is not available right now. Type the numbers instead."
         conn.execute("UPDATE stat_reads SET status='failed', done_at=?, error=? WHERE status='queued'", (now, msg))
         return False
+    if not getattr(llm, "vision", True):
+        conn.execute("UPDATE stat_reads SET status='failed', done_at=?, error=? WHERE status='queued'",
+                     (now, "The caption model cannot see images (llm.vision is off). Type the numbers instead."))
+        return False
     r = conn.execute("SELECT * FROM stat_reads WHERE status='queued' ORDER BY id LIMIT 1").fetchone()
     if r is None:
         return False

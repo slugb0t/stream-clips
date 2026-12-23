@@ -454,6 +454,11 @@ def step(conn, cfg, llm, state: dict) -> bool:
 
     if not cfg["layout"].get("enabled", True) or time.time() < state.get("backoff_until", 0):
         return False
+    if not getattr(llm, "vision", True):  # the model cannot see frames: keep the last layouts, log once
+        if not state.get("no_vision"):
+            log.info("layout: the caption model has no vision (llm.vision), not measuring")
+            state["no_vision"] = True
+        return False
     jobs = due(conn, cfg)
     if not jobs:
         return False

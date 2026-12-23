@@ -213,6 +213,21 @@ class MeasureTest(DbCase):
         self.assertTrue(layout.step(self.conn, self.cfg, llm, state))
         self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM layout_requests").fetchone()[0], 0)
 
+    def test_step_skips_quietly_without_vision(self):
+        self.conn.execute("INSERT INTO channels(login,cfg_order,enabled,desired_capture,rec_state,stream_id,rec_last_segment) "
+                          "VALUES('kai',0,1,1,'recording','s1',?)", (time.time(),))
+        self.measured(time.time() - 7200, "webcam", CASEOH)
+        layout.request(self.conn, "kai", "asked")
+        llm = FakeLLM([])  # any question would fail: the answers list is empty
+        llm.vision = False
+        state = {}
+        self.assertFalse(layout.step(self.conn, self.cfg, llm, state))
+        self.assertFalse(layout.step(self.conn, self.cfg, llm, state))
+        self.assertEqual(llm.calls, [])
+        rows = self.conn.execute("SELECT kind, error FROM layouts").fetchall()
+        self.assertEqual([tuple(r) for r in rows], [("webcam", None)])  # no failed rows, the last layout stays
+        self.assertNotIn("backoff_until", state)
+
 
 class ReconcileTest(DbCase):
     def clip(self, cid, onset, post=None, lay="fullwidth_blur", box=None, snippet=True):
