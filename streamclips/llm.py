@@ -108,6 +108,13 @@ class LocalLLM:
             self._key = key.splitlines()[0].strip()
         return {"Authorization": f"Bearer {self._key}"}
 
+    def _number(self, key: str) -> int | float:
+        """A sampling setting as a number. A bad value is a settings error: wait, show it, keep the queue."""
+        try:
+            return int(self.cfg[key]) if key == "top_k" else float(self.cfg[key])
+        except (TypeError, ValueError):
+            raise LLMUnavailable(f"llm.{key} must be a number") from None
+
     def _clean(self, text: str) -> str:
         """Error text from the server, with the key taken out should it ever be echoed back."""
         return text.replace(self._key, "***") if self._key else text
@@ -252,7 +259,7 @@ class LocalLLM:
         }
         for key in SAMPLING_KEYS:
             if self.cfg.get(key) is not None:
-                body[key] = int(self.cfg[key]) if key == "top_k" else float(self.cfg[key])
+                body[key] = self._number(key)
         if self.slot >= 0:
             body["id_slot"] = self.slot
         if self.external:
@@ -281,10 +288,15 @@ class LocalLLM:
         try:
             data = r.json()
             text = data["choices"][0]["message"].get("content") or ""
+            if not isinstance(text, str):
+                raise TypeError("content is not text")
         except (ValueError, KeyError, IndexError, TypeError, AttributeError) as exc:
             raise LLMRequestFailed(self._clean(f"unexpected answer: {r.text[:200]}")) from exc
         self._log_timings(data, len(images or []))
         try:
-            return json.loads(text)
+            out = json.loads(text)
         except json.JSONDecodeError as exc:
-            raise LLMRequestFailed(f"model returned invalid JSON: {text[:200]}") from exc
+            raise LLMRequestFailed(self._clean(f"model returned invalid JSON: {text[:200]}")) from exc
+        if not isinstance(out, dict):  # every schema here is an object
+            raise LLMRequestFailed(self._clean(f"model returned no JSON object: {text[:200]}"))
+        return out
