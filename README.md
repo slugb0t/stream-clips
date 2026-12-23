@@ -51,7 +51,8 @@ slot = 1        # its own slot, so other users keep theirs
 vision = true   # the server has the vision file; false skips images
 ```
 
-All settings are in [config/clips.example.toml](config/clips.example.toml).
+Plain `http://` sends the key unencrypted, so keep the server on a private network or VPN,
+or put it behind HTTPS. All settings are in [config/clips.example.toml](config/clips.example.toml).
 
 ## Documentation
 
