@@ -368,6 +368,19 @@ class SharedServerDraftTest(unittest.TestCase):
         self.assertIn("API key rejected", db.meta_get(svc.conn, "posts_llm_error")["error"])
         self.assertGreater(svc.backoff_until, time.time() + 200)
 
+    def test_a_switched_off_auto_pick_is_no_deadline(self):
+        svc = self.service(defer_max_min=60)
+        svc.pcfg["slots"] = [self.at_in(svc, 180)]
+        svc.pcfg["autopick_at"] = self.at_in(svc, 30)
+        self.assertLess(svc.minutes_to_deadline(), 60)
+        svc.pcfg["autopick"] = False
+        self.assertGreater(svc.minutes_to_deadline(), 170)
+
+    def test_a_bad_defer_max_min_falls_back_to_60(self):
+        svc = self.service(defer_max_min="soon")
+        self.assertEqual(self.run_next(svc, busy=True, deadline_in=180), [])
+        self.assertEqual(self.run_next(svc, busy=True, deadline_in=30), ["c1"])
+
     def test_own_server_never_asks_if_busy(self):
         svc = self.service(url="")
         with mock.patch.object(svc.llm, "busy", side_effect=AssertionError("asked")):

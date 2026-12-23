@@ -205,6 +205,27 @@ class SharedServerTest(unittest.TestCase):
         self.assertIn("HTTP 400", str(ctx.exception))
         self.assert_key_hidden(str(ctx.exception))
 
+    def answer(self, content):
+        return {"choices": [{"message": {"role": "assistant", "content": content}}]}
+
+    def test_odd_answers_fail_the_request_without_the_key(self):
+        cases = {"content is not text": [{"type": "text", "text": "{}"}],
+                 "no JSON object": json.dumps(["a list"]),
+                 "invalid JSON": f"not json, but the key {KEY}"}
+        for what, content in cases.items():
+            with self.subTest(what):
+                self.server.routes["/v1/chat/completions"] = (200, self.answer(content), 0)
+                with self.assertRaises(LLMRequestFailed) as ctx:
+                    self.llm().chat_json("s", "u", {"type": "object"})
+                self.assert_key_hidden(str(ctx.exception))
+
+    def test_a_bad_sampling_setting_waits_without_asking_the_server(self):
+        with self.assertRaises(LLMUnavailable) as ctx:
+            self.llm(top_p="high").chat_json("s", "u", {"type": "object"})
+        self.assertIs(type(ctx.exception), LLMUnavailable)
+        self.assertIn("llm.top_p must be a number", str(ctx.exception))
+        self.assertEqual(self.server.chats(), [])
+
     def test_busy_reads_slots(self):
         llm = self.llm(slot=1)
         self.assertTrue(llm.busy())  # slot 0 (someone else) is working
