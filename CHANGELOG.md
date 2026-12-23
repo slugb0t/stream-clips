@@ -15,6 +15,10 @@ All notable changes to this project are listed here. The format follows [Keep a 
 - Python packages updated: ctranslate2 4.9.4 and MediaPipe 1.5.0.
 - Review site patch updates: Vue 3.5.48, vue-tsc 3.4.3, and the Inter 5.3.2 and Montserrat 5.3.1 fonts.
 
+### Fixed
+
+- Caption drafts: a numbered list ("1. ...") loses its numbers, a quote that opens a caption keeps its closing quote mark, and a long paragraph the model puts in the caption list is offered only when no real caption is left.
+
 ### Security
 
 - Web build tools: cross-spawn 7.1.2 and node-forge 1.4.5, for published security advisories.
