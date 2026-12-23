@@ -491,11 +491,15 @@ class PostService:
 
     def minutes_to_deadline(self, now: float | None = None) -> float:
         """Minutes until the next posting time or daily auto-pick (run.timezone), the moments
-        a draft has to be ready by."""
+        a draft has to be ready by. The auto-pick counts only when it runs (see autopick_if_due)."""
         now = now or time.time()
         st = autopost.state(self.conn, now)
         times = set(autopost.plan_slots(self.conn, list(self.pcfg["slots"]), "model", now))
-        times.add(st["pick_at"] if st["on"] else self.pcfg["autopick_at"])
+        goal = posting_goal.settings(self.conn, self.cfg)
+        if st["on"]:
+            times.add(st["pick_at"])
+        elif goal["enabled"] and goal["autopick"]:
+            times.add(self.pcfg["autopick_at"])
         local = datetime.fromtimestamp(now, self.tz)
         best = 24 * 60.0
         for hm in times:
@@ -512,8 +516,15 @@ class PostService:
     def should_wait(self, now: float | None = None) -> bool:
         """A new clip's draft waits while another slot of a shared server is working, so the
         other user keeps the GPU, unless a draft is needed within llm.defer_max_min."""
-        wait = self.llm.external and self.llm.busy() and \
-            self.minutes_to_deadline(now) > float(self.cfg["llm"].get("defer_max_min", 60))
+        if not (self.llm.external and self.llm.busy()):
+            wait = False
+        else:
+            try:
+                limit = float(self.cfg["llm"].get("defer_max_min", 60))
+            except (TypeError, ValueError):
+                log.warning("llm.defer_max_min is not a number, using 60")
+                limit = 60.0
+            wait = self.minutes_to_deadline(now) > limit
         if wait != self.waiting:
             log.info("shared caption server busy, new drafts wait" if wait else "new drafts go ahead")
             self.waiting = wait
