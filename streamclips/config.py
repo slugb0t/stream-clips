@@ -308,9 +308,25 @@ DEFAULTS: dict[str, Any] = {
     # Local language model (llama.cpp's llama-server) that drafts post captions. With `url`
     # empty the posts service starts its own server on a free localhost port when there is
     # work and stops it after `idle_unload_s`, so the GPU memory is only held while drafting.
-    # Point `url` at a shared OpenAI-compatible server instead to skip the local one.
+    # Point `url` at a shared OpenAI-compatible server instead to skip the local one; then clips
+    # never starts a local server, and waits and tries again while the shared one is away.
     "llm": {
         "url": "",
+        # Shared server only: a file holding its API key on one line (for example under
+        # /etc/clips/secrets, readable by the clips user only). Sent as a Bearer token, never
+        # logged. "" = the server needs no key.
+        "api_key_file": "",
+        "slot": -1,  # pin every request to this server slot (llama.cpp id_slot); -1 = server picks
+        # Requests may carry images (thumbnail, webcam frames, screenshots); unset = on when mmproj is set.
+        "vision": None,
+        # Sampling sent with each request; unset = the server's own default.
+        "top_p": None,
+        "top_k": None,
+        "presence_penalty": None,
+        # New clips' drafts wait while another slot of a shared server is busy, unless a posting
+        # time or the daily auto-pick is less than this many minutes away. Review-site requests
+        # never wait.
+        "defer_max_min": 60,
         "server_bin": "/var/cache/clips/llm/current/llama-server",
         "model": "/var/cache/clips/llm/models/Qwen3.8-27B-UD-Q4_K_M.gguf",
         "model_name": "Qwen3.8-27B-UD-Q4_K_M",
@@ -337,7 +353,7 @@ DEFAULTS: dict[str, Any] = {
     "posts": {
         "enabled": True,
         "options": 3,  # caption options drafted per clip
-        "use_thumbnail": True,  # show the model the clip's still frame (needs llm.mmproj)
+        "use_thumbnail": True,  # show the model the clip's still frame (needs llm.vision)
         "max_caption_chars": 90,
         # Always first for the default category (empty: its own hashtag, e.g. #JustChatting); then the
         # channel tag, then up to extra_tags from the pool.

@@ -3,7 +3,17 @@
 With `llm.url` empty the client starts its own llama-server on a free localhost port when a
 request comes in and stops it after `llm.idle_unload_s` without requests, so the model only
 holds GPU memory while captions are being drafted. With `llm.url` set it talks to that server
-(for example a shared one) and never starts or stops anything.
+(for example a shared one) and never starts or stops anything:
+
+- the API key comes from `llm.api_key_file` (read once, sent as a Bearer token, never logged
+  and never put in an error message);
+- `llm.slot` pins every request to one slot (`id_slot`), so another user of the server keeps
+  its own slot and cache;
+- a server that cannot be reached, is loading or does not answer in time raises plain
+  LLMUnavailable, so callers wait and try again later instead of failing the clip;
+- `busy()` reads /slots and says whether another slot is working right now.
+
+Every answer's `timings` go to llm.log as one JSON line.
 """
 
 from __future__ import annotations
@@ -51,19 +61,63 @@ def _free_port() -> int:
         return s.getsockname()[1]
 
 
+SAMPLING_KEYS = ("top_p", "top_k", "presence_penalty")  # sent only when set; unset = the server's default
+AWAY_STATUS = {502: "unavailable", 503: "unavailable", 504: "did not answer in time"}
+
+
 class LocalLLM:
     def __init__(self, cfg: dict, log_path: str | Path | None = None):
         self.cfg = cfg
         self.proc: subprocess.Popen | None = None
-        self.base = cfg.get("url", "").rstrip("/")
+        self.base = (cfg.get("url") or "").rstrip("/")
         self.external = bool(self.base)
         self.last_used = 0.0
         self.log_path = Path(log_path) if log_path else None
+        self._key: str | None = None  # from llm.api_key_file, read on first use
+
+    # -- settings ------------------------------------------------------------------
+    @property
+    def vision(self) -> bool:
+        """Whether requests may carry images. `llm.vision` when set, else on when `llm.mmproj` is set."""
+        v = self.cfg.get("vision")
+        if v is None or v == "":
+            return bool(self.cfg.get("mmproj"))
+        if isinstance(v, str):
+            return v.strip().lower() in ("1", "true", "yes", "on")
+        return bool(v)
+
+    @property
+    def slot(self) -> int:
+        """The shared server slot every request uses (`id_slot`); -1 = let the server choose."""
+        try:
+            return int(self.cfg.get("slot", -1))
+        except (TypeError, ValueError):
+            return -1
+
+    def _headers(self) -> dict:
+        path = (self.cfg.get("api_key_file") or "").strip() if self.external else ""
+        if not path:
+            return {}
+        if self._key is None:
+            try:
+                key = Path(path).read_text(encoding="utf-8").strip()
+            except OSError as exc:
+                raise LLMUnavailable(f"cannot read llm.api_key_file {path} ({exc.__class__.__name__})") from None
+            if not key:
+                raise LLMUnavailable(f"llm.api_key_file {path} is empty")
+            self._key = key.splitlines()[0].strip()
+        return {"Authorization": f"Bearer {self._key}"}
+
+    def _clean(self, text: str) -> str:
+        """Error text from the server, with the key taken out should it ever be echoed back."""
+        return text.replace(self._key, "***") if self._key else text
 
     # -- server lifecycle (own server only) -------------------------------------
     def _start(self) -> None:
         import requests
 
+        if self.external:  # a shared server is never replaced by a local one
+            raise LLMUnavailable("llm.url is set, not starting a local llama-server")
         c = self.cfg
         binp, model = Path(c["server_bin"]), Path(c["model"])
         for p in (binp, model):
@@ -132,6 +186,50 @@ class LocalLLM:
     def running(self) -> bool:
         return self.external or (self.proc is not None and self.proc.poll() is None)
 
+    def busy(self) -> bool:
+        """True while another slot of the shared server is working (GET /slots). False with the
+        own server, or when /slots cannot be read: the request itself then shows what is wrong."""
+        if not self.external:
+            return False
+        import requests
+
+        try:
+            r = requests.get(self.base + "/slots", headers=self._headers(), timeout=5)
+            slots = r.json() if r.status_code == 200 else None
+        except (requests.RequestException, ValueError, LLMUnavailable):
+            return False
+        if not isinstance(slots, list) or not slots:
+            return False
+        mine = self.slot % len(slots) if self.slot >= 0 else None  # the server wraps id_slot the same way
+        return any(isinstance(s, dict) and s.get("is_processing") and s.get("id") != mine for s in slots)
+
+    def _log_timings(self, data: dict, images: int) -> None:
+        """One JSON line per answer in llm.log, so speed stays visible without a local server log."""
+        timings = data.get("timings")
+        if not self.log_path or not isinstance(timings, dict):
+            return
+        line = {"t": round(time.time(), 3), "kind": "timings",
+                "model": data.get("model") or self.cfg.get("model_name", ""),
+                "slot": self.slot if self.slot >= 0 else None, "images": images, "timings": timings}
+        try:
+            with open(self.log_path, "a", encoding="utf-8") as fh:
+                fh.write(json.dumps(line) + "\n")
+        except OSError as exc:
+            log.debug("could not write llm.log: %s", exc)
+
+    def _away(self, status: int, text: str) -> LLMUnavailable | None:
+        """The error for an answer that means 'try again later' from a shared server, else None."""
+        if status == 401:
+            self._key = None  # read the file again next time, in case the key was replaced
+            if self.cfg.get("api_key_file"):
+                return LLMUnavailable("API key rejected by the shared server (HTTP 401). Check llm.api_key_file")
+            return LLMUnavailable("the shared server needs an API key (HTTP 401). Set llm.api_key_file")
+        if status == 503 and "loading" in text.lower():
+            return LLMUnavailable("the shared server is still loading its model (HTTP 503)")
+        if status in AWAY_STATUS:
+            return LLMUnavailable(f"the shared server {AWAY_STATUS[status]} (HTTP {status})")
+        return None
+
     # -- requests ----------------------------------------------------------------
     def chat_json(self, system: str, user: str, schema: dict, images: list[str] | None = None,
                   temperature: float | None = None, max_tokens: int | None = None) -> dict:
@@ -152,13 +250,22 @@ class LocalLLM:
             # Short creative output: no hidden reasoning pass (Qwen-style chat templates).
             "chat_template_kwargs": {"enable_thinking": False},
         }
+        for key in SAMPLING_KEYS:
+            if self.cfg.get(key) is not None:
+                body[key] = int(self.cfg[key]) if key == "top_k" else float(self.cfg[key])
+        if self.slot >= 0:
+            body["id_slot"] = self.slot
         if self.external:
             body["model"] = self.cfg.get("model_name", "")
+        headers = self._headers()
+        timeout = float(self.cfg["request_timeout_s"])
         try:
-            r = requests.post(self.base + "/v1/chat/completions", json=body, timeout=float(self.cfg["request_timeout_s"]))
+            r = requests.post(self.base + "/v1/chat/completions", json=body, headers=headers, timeout=timeout)
         except requests.RequestException as exc:
-            if self.external:
-                raise LLMRequestFailed(f"request failed: {exc}") from exc
+            if self.external:  # server down, restarting or overloaded: wait, the clip is not at fault
+                if isinstance(exc, requests.Timeout):
+                    raise LLMUnavailable(f"the shared server did not answer within {timeout:.0f} s") from None
+                raise LLMUnavailable(f"the shared server is not reachable ({exc.__class__.__name__})") from None
             code = self._exit_code()
             self.stop()  # a stuck generation keeps the server busy; start fresh next time
             if code is not None:
@@ -167,8 +274,16 @@ class LocalLLM:
             raise LLMRequestFailed(f"request failed: {exc}") from exc
         self.last_used = time.time()
         if r.status_code != 200:
-            raise LLMRequestFailed(f"HTTP {r.status_code}: {r.text[:300]}")
-        text = r.json()["choices"][0]["message"].get("content") or ""
+            away = self._away(r.status_code, r.text) if self.external else None
+            if away is not None:
+                raise away
+            raise LLMRequestFailed(self._clean(f"HTTP {r.status_code}: {r.text[:300]}"))
+        try:
+            data = r.json()
+            text = data["choices"][0]["message"].get("content") or ""
+        except (ValueError, KeyError, IndexError, TypeError, AttributeError) as exc:
+            raise LLMRequestFailed(self._clean(f"unexpected answer: {r.text[:200]}")) from exc
+        self._log_timings(data, len(images or []))
         try:
             return json.loads(text)
         except json.JSONDecodeError as exc:

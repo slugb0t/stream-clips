@@ -5,6 +5,8 @@ model gets the streamer's own words, everything else heard, the chat around the 
 still frame, and returns caption options, up to posts.extra_tags hashtags from a fixed pool,
 and a 1-10 rating of how likely a stranger keeps watching. Owner feedback (style notes and
 caption edits made on the review site) is passed along with every request, newest first.
+With a shared model server (llm.url), new clips wait while its other slot is busy unless a
+posting time is near (llm.defer_max_min); requests from the review site go right away.
 
 Nothing is published here: approved and auto-picked posts wait in the queue on the review
 site. When fewer than posts.min_per_day posts were approved for the day by posts.autopick_at,
@@ -385,6 +387,7 @@ class PostService:
         self.tz = ZoneInfo(cfg["run"]["timezone"])
         self.backoff_until = 0.0
         self.crash_retried: set[str] = set()  # clips already tried again after a server crash
+        self.waiting = False  # new drafts are waiting for a busy shared server (logged once)
 
     def run(self) -> None:
         from . import facebook, instagram, metastats, publish  # they import this module; loaded lazily (cycle)
@@ -476,6 +479,8 @@ class PostService:
         cand, existing, clip = self._next_job()
         if cand is None:
             return False
+        if existing is None and self.should_wait():  # review-site requests (regen rows) never wait
+            return False
         clip_note = ""
         if existing is not None:
             row = self.conn.execute("SELECT text FROM post_feedback WHERE candidate_id=? AND kind='clip_note' "
@@ -483,6 +488,36 @@ class PostService:
             clip_note = (row["text"] or "") if row else ""
         self.draft(cand, clip, existing, clip_note)
         return True
+
+    def minutes_to_deadline(self, now: float | None = None) -> float:
+        """Minutes until the next posting time or daily auto-pick (run.timezone), the moments
+        a draft has to be ready by."""
+        now = now or time.time()
+        st = autopost.state(self.conn, now)
+        times = set(autopost.plan_slots(self.conn, list(self.pcfg["slots"]), "model", now))
+        times.add(st["pick_at"] if st["on"] else self.pcfg["autopick_at"])
+        local = datetime.fromtimestamp(now, self.tz)
+        best = 24 * 60.0
+        for hm in times:
+            try:
+                h, m = (int(x) for x in str(hm).split(":"))
+            except ValueError:
+                continue
+            at = local.replace(hour=h, minute=m, second=0, microsecond=0)
+            if at <= local:
+                at += timedelta(days=1)
+            best = min(best, (at - local).total_seconds() / 60)
+        return best
+
+    def should_wait(self, now: float | None = None) -> bool:
+        """A new clip's draft waits while another slot of a shared server is working, so the
+        other user keeps the GPU, unless a draft is needed within llm.defer_max_min."""
+        wait = self.llm.external and self.llm.busy() and \
+            self.minutes_to_deadline(now) > float(self.cfg["llm"].get("defer_max_min", 60))
+        if wait != self.waiting:
+            log.info("shared caption server busy, new drafts wait" if wait else "new drafts go ahead")
+            self.waiting = wait
+        return wait
 
     def draft(self, cand, clip: dict, existing, clip_note: str = "") -> None:
         pc = self.pcfg
@@ -501,7 +536,7 @@ class PostService:
                 decided = {**decided, "audience_best": aud["best"], "audience_worst": aud["worst"]}
         user = build_user_prompt(clip, pc, notes, edits, clip_note, decided, game)
         images = []
-        if pc.get("use_thumbnail") and self.cfg["llm"].get("mmproj") and Path(clip["thumb"]).exists():
+        if pc.get("use_thumbnail") and self.llm.vision and Path(clip["thumb"]).exists():
             images = ["data:image/jpeg;base64," + base64.b64encode(Path(clip["thumb"]).read_bytes()).decode()]
         now = time.time()
         if existing is None:
