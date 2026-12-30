@@ -9,6 +9,8 @@ All notable changes to this project are listed here. The format follows [Keep a 
 - Checks on every pull request and push to `main`: the Python unit tests, and the review site's install, tests, typecheck and build. Dependabot keeps the workflow's actions up to date.
 - A check of our calls into MediaPipe and faster-whisper, run with the real packages on CPU when their pins or the code that uses them changes. It found that MediaPipe also needs `libgl1`, now listed with the other system packages.
 
+- A nudity check before an auto-picked clip goes out by itself: the caption model looks at two frames for every second of the finished clip. If it finds nudity, is not sure or cannot check, the clip is held for you and the next best one is checked. It needs a caption model with vision; `[safety] enabled = false` turns it off. It lowers the risk but does not catch everything.
+
 ### Changed
 
 - Review site dependencies updated: Nuxt 4.7.1, Nuxt UI 4.13.3, VueUse 15.1.0, Lucide icons 1.2.168 and Vitest 5.1.2. TypeScript stays on 6 until vue-tsc supports 7.

@@ -25,7 +25,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
-from . import server_config, analytics, automation, autopost, caption_text, db, layout, posting_goal, topclips, watch
+from . import server_config, analytics, automation, autopost, caption_text, db, layout, posting_goal, safety, topclips, watch
 from .config import DEFAULTS, Config
 from .llm import LLMRequestFailed, LLMServerCrashed, LLMUnavailable, LocalLLM
 
@@ -375,6 +375,8 @@ def set_status(conn, cfg: Config, cid: str, status: str, by: str, **fields) -> N
 
 # -- service -------------------------------------------------------------------------
 class PostService:
+    pick_backoff_until = 0.0  # the auto-pick waits this long for the nudity check's model
+
     def __init__(self, cfg: Config):
         self.cfg = cfg
         self.pcfg = cfg["posts"]
@@ -399,6 +401,7 @@ class PostService:
         layout_state: dict = {}
         read_state: dict = {}
         meta_state: dict = {}
+        safety_state: dict = {}
         while True:
             self.cfg = server_config.effective(self.conn, self.cfg)
             self.pcfg = self.cfg["posts"]
@@ -420,6 +423,13 @@ class PostService:
             except Exception:  # noqa: BLE001
                 log.exception("layout step failed")
                 layout_state["backoff_until"] = time.time() + 300
+            try:  # before publishing: an auto-picked post waits for this answer
+                if automation.allowed(self.conn, "publishing", self.cfg) and safety.step(
+                        self.conn, self.cfg, self.llm, safety_state):
+                    busy = True
+            except Exception:  # noqa: BLE001
+                log.exception("safety step failed")
+                safety_state["backoff_until"] = time.time() + 300
             for name, publisher, st in (("instagram", instagram, ig_state), ("facebook", facebook, fb_state)):
                 try:  # publishing before drafting: it is tied to a time slot, drafting is not
                     busy = publisher.publish_step(self.conn, self.cfg, st) or busy
@@ -570,7 +580,8 @@ class PostService:
     def autopick_if_due(self, now: float | None = None) -> list[str]:
         """Tops today's plan up with the best drafts, once a day at posts.autopick_at to
         posts.min_per_day; while posting while away is on, at its pick_at to its per_day, only
-        with clips that may go out unseen. Runs again the same day when the target grows (the
+        with clips that may go out unseen. Picks that go out by themselves must also pass the
+        nudity check (safety.py); when the model cannot run, the pick waits for it. Runs again the same day when the target grows (the
         owner became away after the regular pick)."""
         pc = self.pcfg
         now = now or time.time()
@@ -592,6 +603,8 @@ class PostService:
         planned = [r for r in plan_rows(self.conn) if r["plan_day"] == today]
         need = target - len(planned)
         picked: list[str] = []
+        if need > 0 and now < self.pick_backoff_until:
+            return []
         if need > 0:
             since = now - float(pc["autopick_hours"]) * 3600
             rows = [dict(r) for r in self.conn.execute(
@@ -600,10 +613,38 @@ class PostService:
                 "AND c.purged_at IS NULL", (since,))]
             if st["on"]:
                 rows = [r for r in rows if postable_unseen(r["dir"], r["flags"])]
-            for r in pick_auto(rows, need, {p["login"] for p in planned}):
+            if safety.enabled(self.cfg) and "all" in autopost.modes(self.conn, self.cfg, now).values():
+                chosen = self.pick_checked(rows, need, {p["login"] for p in planned}, now)
+                if chosen is None:
+                    return []
+            else:
+                chosen = pick_auto(rows, need, {p["login"] for p in planned})
+            for r in chosen:
                 set_status(self.conn, self.cfg, r["candidate_id"], "auto_picked", "auto")
                 picked.append(r["candidate_id"])
             db.event(self.conn, "posts_autopick", detail={"day": today, "picked": picked, "had": len(planned),
                                                           "target": target, "away": st["on"]})
         db.meta_set(self.conn, "posts_autopick_day", {"day": today, "target": target})
         return picked
+
+    def pick_checked(self, rows: list[dict], n: int, taken_logins: set[str], now: float) -> list[dict] | None:
+        """pick_auto over the clips that pass the nudity check: each choice is checked, a held one
+        drops out and the next best takes its place. None: the model cannot run, try again later."""
+        rows = list(rows)
+        while True:
+            chosen = pick_auto(rows, n, taken_logins)
+            for r in chosen:
+                try:
+                    got = safety.check_post(self.conn, self.cfg, self.llm, r["candidate_id"], r["login"], r["dir"])
+                except LLMUnavailable as exc:
+                    log.warning("the auto-pick waits, the nudity check cannot run: %s", exc)
+                    db.meta_set(self.conn, "safety_error", {"t": time.time(), "candidate": r["candidate_id"],
+                                                            "error": str(exc)[:300]})
+                    self.pick_backoff_until = now + 300
+                    return None
+                db.meta_set(self.conn, "safety_error", None)
+                if got["verdict"] != safety.CLEAR:
+                    rows.remove(r)
+                    break
+            else:
+                return chosen

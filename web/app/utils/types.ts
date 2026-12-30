@@ -59,6 +59,7 @@ export interface PostsList {
 export interface Shortlist { per_day: number }
 
 export interface PostDetail extends PostItem {
+  safety: { verdict: 'clear' | 'unsure' | 'nudity' | 'failed', label: string, what: string, at: number } | null
   transcript: string
   caption_text: string
   why: Record<string, string>

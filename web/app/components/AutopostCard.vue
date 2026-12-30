@@ -165,7 +165,8 @@ async function save() {
       <p class="text-xs text-muted">
         A decision is approving, rejecting or marking Done a clip, or pressing Publish now; just looking does not count.
         Picks while it is on take the best drafts of the last day and a half, different streamers first, and skip clips
-        with a slur in the audio, chat spikes from a raid or gift bomb, and clips whose video is gone. TikTok stays manual.
+        with a slur in the audio, chat spikes from a raid or gift bomb, and clips whose video is gone. Each pick is also
+        checked for nudity: unless the whole clip looks clear, it is held for you. TikTok stays manual.
         <template v-if="form.mode === 'away'">
           While you are here, clips you approve get the usual times ({{ list(value.slots) }}).
         </template>

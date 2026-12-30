@@ -11,6 +11,8 @@ from __future__ import annotations
 import json
 import time
 
+from . import safety
+
 GROUPS = [
     {"key": "clips", "label": "Clips", "icon": "i-lucide-scissors"},
     {"key": "recording", "label": "Recording", "icon": "i-lucide-video"},
@@ -308,6 +310,11 @@ def describe(kind: str, login: str, detail, cfg=None, name=None) -> dict:
         picked = dd.get("picked") or []
         title = "Clips picked to post"
         text = f"{_n(len(picked), 'clip')} picked for {dd.get('day', 'today')}."
+    elif kind == "safety_held":
+        g, icon, tone = "posting", "i-lucide-shield-alert", "warning"
+        title = "Clip held back by the nudity check"
+        text = f"{safety.LABEL.get(dd.get('verdict'), 'Not clear')}. {dd.get('what') or ''}".strip()
+        link = f"/p/{dd['candidate']}" if dd.get("candidate") else ""
     elif kind == "autopost_settings":
         g, icon, title = "posting", "i-lucide-plane", "Posting while away changed"
         after = dd.get("after") or {}

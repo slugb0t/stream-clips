@@ -14,6 +14,8 @@ What goes out when (step(), called by the posts service, one post per tick and p
     its platforms while it is on. A post that was Done (posted on TikTok by hand) or
     already went out on the other platform still goes out: posts.planned_as remembers whether it
     was approved or auto-picked.
+An auto-picked post, which nobody looked at, also needs a clear nudity check of its video
+(safety.py); without one it waits.
 pending() says whether a platform would still post a clip, so clean-up keeps its video until then.
 The owner hears about failures on Discord (notify.py): when a post will not go out by itself any
 more, and with notify.events also each failed try and each post that went out.
@@ -27,7 +29,7 @@ import time
 from datetime import datetime
 from zoneinfo import ZoneInfo
 
-from . import automation, autopost, db, notify
+from . import automation, autopost, db, notify, safety
 
 log = logging.getLogger("clips.publish")
 PLATFORMS = ("instagram", "facebook")
@@ -245,9 +247,13 @@ def step(conn, cfg, key: str, state: dict, publish_fn) -> bool:
     pcfg = dict(cfg[key], auto_publish=autopost.auto_mode(autopost.state(conn), cfg, key))
     # a clip whose edit is still rendering waits for it (editor.py)
     rows = [dict(r) for r in conn.execute(
-        f"SELECT candidate_id, status, planned_as, plan_day, slot, posted FROM posts WHERE status IN "
+        f"SELECT candidate_id, status, planned_as, plan_day, slot, posted, safety, "
+        f"(SELECT dir FROM candidates WHERE id=candidate_id) AS dir FROM posts WHERE status IN "
         f"({','.join('?' * len(PLANNED))}) AND candidate_id NOT IN (SELECT candidate_id FROM clip_edits WHERE state IN "
         f"('queued','rendering','undo','undoing'))", PLANNED)]
+    if safety.enabled(cfg):  # nobody saw an auto-pick; a button press by the owner still goes through
+        rows = [r for r in rows if planned_as(r) != "auto_picked" or (entry(r["posted"], key) or {}).get("state") == "queued"
+                or safety.is_clear(r["safety"], r["dir"])]
     now = datetime.now(ZoneInfo(cfg["run"]["timezone"]))
     last_auto = float(db.meta_get(conn, f"{key}_last_auto", 0) or 0)
     row, why = due(rows, now, pcfg, last_auto, key)

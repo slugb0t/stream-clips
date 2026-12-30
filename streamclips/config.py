@@ -371,6 +371,16 @@ DEFAULTS: dict[str, Any] = {
         "platforms": ["tiktok", "instagram", "facebook", "youtube"],
         "audience_examples": 3,  # posted clips that did best and worst, shown to the caption model
     },
+    # The nudity check before an auto-picked clip goes out by itself (safety.py): the caption model
+    # looks at frames of the whole clip. Anything but a clear answer holds the clip for the owner,
+    # so it needs a model with vision (llm.mmproj). Off: auto-picks go out without that look.
+    "safety": {
+        "enabled": True,
+        "frame_every_s": 0.5,  # about 13 s of work per 10 s of clip on an RTX 3090
+        "max_frames": 240,  # longer clips: the same number, further apart
+        "frames_per_request": 6,  # must fit llm.ctx
+        "frame_width": 480,
+    },
     # Instagram Reels publishing through Meta's official API (Instagram API with Facebook Login).
     # The video is uploaded straight from this host, so it never needs a public link; that
     # path needs the Instagram professional account linked to a Facebook Page. Connect with
