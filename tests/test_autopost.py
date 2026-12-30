@@ -44,6 +44,7 @@ class AutopostTest(unittest.TestCase):
         cfg["paths"].update(state_db=str(self.root / "state.db"), media_root=str(self.root),
                             log_dir=str(self.root / "nolog"))
         cfg["run"]["timezone"] = "America/Los_Angeles"
+        cfg["safety"]["enabled"] = False  # needs the model; tests/test_safety.py covers it
         self.cfg = cfg
         self.svc = posts.PostService(cfg)
         self.conn = self.svc.conn

@@ -10,6 +10,8 @@ All notable changes to this project are listed here. The format follows [Keep a 
 - A check of our calls into MediaPipe and faster-whisper, run with the real packages on CPU when their pins or the code that uses them changes. It found that MediaPipe also needs `libgl1`, now listed with the other system packages.
 - Use a shared llama.cpp server: `[llm]` now takes an API key file, a fixed slot, sampling settings and a vision switch, and drafts wait while the server is busy unless a post is due soon. Each answer's speed goes to `llm.log` as one JSON line.
 
+- A nudity check before an auto-picked clip goes out by itself: the caption model looks at two frames for every second of the finished clip. Frames that look suspicious get a second look, larger and one by one. If it finds nudity, is not sure or cannot check, the clip is held for you and the next best one is checked. It needs a caption model with vision; `[safety] enabled = false` turns it off. It lowers the risk but does not catch everything.
+
 ### Changed
 
 - When the model has no vision (`llm.vision = false`), captions are drafted without the thumbnail, layout checks keep the last layout, and screenshot reads ask for the numbers to be typed, instead of sending images the model cannot read.

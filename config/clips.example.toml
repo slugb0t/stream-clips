@@ -165,6 +165,14 @@ port = 8090
 # min_face_share = 0.34
 # avatar_layout = "fullwidth_blur"  # or "gameplay_facecam" to show an avatar on top too
 
+[safety]
+# Before an auto-picked clip goes out by itself, the caption model looks at frames of the whole clip
+# for nudity. Unsure, found or not checkable: the clip is held for you. Needs a model with vision
+# ([llm] mmproj). It lowers the risk, it does not catch everything. With [llm] url set, the frames
+# go to that server, like the still frame for captions does.
+# enabled = true
+# frame_every_s = 0.5  # a frame this often; lower finds shorter moments and takes longer
+
 [instagram]
 # enabled = false  # true after `clips ig login`
 # auto_publish = "off"  # "approved", or "all" to include auto-picks

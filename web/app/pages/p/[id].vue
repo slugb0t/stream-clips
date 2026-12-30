@@ -238,6 +238,7 @@ const statusColor = computed(() => {
         <div class="min-w-0 space-y-5">
           <div class="flex flex-wrap items-center gap-2 text-sm">
             <UBadge :label="post.status_label || 'no draft'" :color="statusColor" variant="subtle" size="lg" />
+            <UBadge v-if="post.safety && post.safety.verdict !== 'clear'" :label="post.safety.label" :title="post.safety.what" color="error" variant="subtle" size="lg" icon="i-lucide-shield-alert" />
             <UBadge v-if="post.held" label="held back" color="neutral" variant="outline" size="lg" icon="i-lucide-archive" />
             <span v-if="post.plan_day && planned" class="text-muted">for {{ post.plan_day }} {{ post.slot || '' }}</span>
             <span v-if="post.status" class="text-xs text-dimmed">{{ post.status_by_label }}, {{ ago(post.status_at) }}</span>
