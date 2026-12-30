@@ -256,6 +256,7 @@ COLUMNS = (
     ("channels", "removed_at", "REAL"),  # taken off the watch list; their content is purged by the monitor
     ("channels", "purged_at", "REAL"),  # when that purge finished
     ("posts", "planned_as", "TEXT"),  # approved or auto_picked before it became posted (publish.py: automatic posting)
+    ("posts", "safety", "TEXT"),  # JSON: the nudity check's answer and the file it is about (safety.py)
     ("candidates", "edited_dur", "REAL"),  # length after the owner's edit on the site (editor.py); NULL: as rendered
 )
 

@@ -142,6 +142,7 @@ function postingLine(state: string | null, at: number | null, auto: boolean) {
         <template v-else-if="tab === 'details'">
           <div class="flex flex-wrap items-center gap-2">
             <UBadge :label="p.status_label || 'no draft'" :color="statusColor" variant="subtle" />
+            <UBadge v-if="p.safety && p.safety.verdict !== 'clear'" :label="p.safety.label" :title="p.safety.what" color="error" variant="subtle" icon="i-lucide-shield-alert" />
             <UBadge v-if="p.held" label="held back" color="neutral" variant="outline" icon="i-lucide-archive" />
             <span v-if="p.plan_day && ['approved', 'auto_picked', 'posted'].includes(p.status ?? '')" class="text-muted">for {{ p.plan_day }} {{ p.slot || '' }}</span>
             <span v-if="p.status" class="text-xs text-dimmed">{{ p.status_by_label }}, {{ ago(p.status_at) }}</span>

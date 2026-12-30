@@ -17,7 +17,7 @@ import urllib.parse
 from datetime import datetime
 from pathlib import Path
 
-from . import (analytics, automation, autopost, control, db, editor, eligibility, eventlog, instagram, layout, notify, postdesk, posting_goal, posts,
+from . import (analytics, automation, autopost, control, db, editor, eligibility, eventlog, instagram, layout, notify, postdesk, posting_goal, posts, safety,
                profiles, publish, scout, streamerdesk, taste, topclips, twitch, watch)
 
 log = logging.getLogger("clips.api")
@@ -72,6 +72,9 @@ def _warnings(conn) -> list[dict]:
         e = db.meta_get(conn, f"{key}_error")
         if isinstance(e, dict):
             out.append({"kind": key, "title": publish.LABELS[key], "text": e.get("error", ""), "clip": e.get("candidate")})
+    e = db.meta_get(conn, "safety_error")
+    if isinstance(e, dict):
+        out.append({"kind": "safety", "title": "Nudity check", "text": e.get("error", ""), "clip": e.get("candidate")})
     e = db.meta_get(conn, "meta_stats_error")
     if isinstance(e, dict):
         out.append({"kind": "meta_stats", "title": f"{publish.LABELS.get(e.get('platform'), 'Meta')} numbers",
@@ -147,6 +150,15 @@ def _post_actions(c, p) -> list[str]:
     return out
 
 
+def _safety(p, c) -> dict | None:
+    """The nudity check's answer about the clip's current video (safety.py), if there is one."""
+    got = safety.current(p["safety"], c["dir"]) if p is not None else None
+    if not got:
+        return None
+    return {"verdict": got["verdict"], "label": safety.LABEL.get(got["verdict"], got["verdict"]),
+            "what": got.get("what") or "", "at": got.get("at")}
+
+
 def post_detail(app, cid: str, q: dict | None = None) -> dict | None:
     """One clip for the clip page: postdesk.api_get plus its place in the list, tags, chat,
     history, posting state and what can be done with it."""
@@ -190,6 +202,7 @@ def post_detail(app, cid: str, q: dict | None = None) -> dict | None:
         "lookback_h": pc["lookback_h"],
         "status_by_label": (p["status_by"] or "") if p is not None else "",
         "held": bool(p is not None and p["status"] in ("draft", "drafting", "regen") and postdesk.held_back(conn, cid)),
+        "safety": _safety(p, c),
         "results": analytics.clip_view(conn, cfg, cid) if p is not None and p["status"] in posts.PLANNED else None,
         "edit": _edit_summary(conn, c),
         "can_edit": (c["preset"] or "short") == "short" and not c["purged_at"] and c["status"] == "ready",
