@@ -380,6 +380,7 @@ DEFAULTS: dict[str, Any] = {
         "max_frames": 240,  # longer clips: the same number, further apart
         "frames_per_request": 6,  # must fit llm.ctx
         "frame_width": 480,
+        "second_look_width": 720,  # frames of a group that was not clear, one per request
     },
     # Instagram Reels publishing through Meta's official API (Instagram API with Facebook Login).
     # The video is uploaded straight from this host, so it never needs a public link; that

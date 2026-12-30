@@ -620,6 +620,9 @@ class PostService:
             else:
                 chosen = pick_auto(rows, need, {p["login"] for p in planned})
             for r in chosen:
+                row = self.conn.execute("SELECT status FROM posts WHERE candidate_id=?", (r["candidate_id"],)).fetchone()
+                if row is None or row["status"] != "draft":
+                    continue  # the owner decided on it while the nudity check ran
                 set_status(self.conn, self.cfg, r["candidate_id"], "auto_picked", "auto")
                 picked.append(r["candidate_id"])
             db.event(self.conn, "posts_autopick", detail={"day": today, "picked": picked, "had": len(planned),

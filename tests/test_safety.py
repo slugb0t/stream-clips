@@ -37,10 +37,9 @@ class FakeLLM:
 
 def fake_frames(n):
     def make(video, work, scfg):
-        out = [work / f"f{i}.jpg" for i in range(n)]
-        for p in out:
-            p.write_bytes(b"jpg")
-        return out
+        p = work / "f.jpg"
+        p.write_bytes(b"jpg")
+        return [(p, p)] * n
     return make
 
 
@@ -66,9 +65,17 @@ class CheckTest(unittest.TestCase):
         self.assertEqual(got["file"], safety.signature(self.video))
 
     def test_one_bad_group_holds_the_clip(self):
-        self.assertEqual(self.check(FakeLLM("clear", "nudity", "clear"))["verdict"], "nudity")
-        self.assertEqual(self.check(FakeLLM("unsure", "clear"))["verdict"], "unsure")
-        self.assertEqual(self.check(FakeLLM("unsure", "nudity"))["verdict"], "nudity")
+        # groups of 4, 4 and 2 frames; a group that is not clear: its frames one by one
+        self.assertEqual(self.check(FakeLLM("clear", "nudity", "clear", "nudity", "clear"))["verdict"], "nudity")
+        self.assertEqual(self.check(FakeLLM("unsure", "clear", "unsure", "clear"))["verdict"], "unsure")
+        self.assertEqual(self.check(FakeLLM("unsure"))["verdict"], "unsure")
+        self.assertEqual(self.check(FakeLLM("unsure", "unsure", "nudity", "clear"))["verdict"], "nudity")
+
+    def test_a_false_alarm_is_cleared_by_the_second_look(self):
+        llm = FakeLLM("nudity", "clear")
+        got = self.check(llm)
+        self.assertEqual((got["verdict"], got["frames"]), ("clear", 10))
+        self.assertEqual([len(c) for c in llm.calls], [4, 1, 1, 1, 1, 4, 2])
 
     def test_a_check_that_goes_wrong_is_never_clear(self):
         for bad in (LLMRequestFailed("timeout"), {"verdict": "fine"}, {}, RuntimeError("no answer")):
@@ -105,6 +112,20 @@ class CheckTest(unittest.TestCase):
             self.assertEqual(len(safety.frames(self.video, Path(w), self.scfg)), 14)
         with tempfile.TemporaryDirectory() as w:
             self.assertEqual(len(safety.frames(self.video, Path(w), dict(self.scfg, max_frames=3))), 3)
+
+    @unittest.skipUnless(shutil.which("ffmpeg") and shutil.which("ffprobe") and shutil.which("nice"), "needs ffmpeg")
+    def test_the_first_and_the_last_moment_are_among_the_frames(self):
+        from PIL import Image
+
+        # red, then black, then blue for the last 0.6 s
+        subprocess.run(["ffmpeg", "-loglevel", "error", "-y", "-f", "lavfi", "-i", "color=red:d=0.6:s=90x160:r=30", "-f",
+                        "lavfi", "-i", "color=black:d=5:s=90x160:r=30", "-f", "lavfi", "-i", "color=blue:d=0.6:s=90x160:r=30",
+                        "-filter_complex", "concat=n=3", str(self.video)], check=True)
+        with tempfile.TemporaryDirectory() as w:
+            got = [Image.open(big).convert("RGB").resize((1, 1)).getpixel((0, 0))
+                   for _, big in safety.frames(self.video, Path(w), self.scfg)]
+        self.assertGreater(got[0][0], 150)
+        self.assertGreater(got[-1][2], 150)
 
 
 @unittest.skipUnless(HAVE_TZ, "no time zone database")
@@ -148,7 +169,7 @@ class GateTest(unittest.TestCase):
     def test_the_pick_skips_a_held_clip_and_takes_the_next_best(self):
         for cid, score in (("a", 9), ("b", 8), ("c", 7)):
             self.add(cid, score)
-        self.svc.llm = FakeLLM("nudity", "clear")
+        self.svc.llm = FakeLLM("nudity", "nudity", "clear")  # both looks at a
         self.assertEqual(self.svc.autopick_if_due(), ["b", "c"])
         self.assertEqual(self.post("a")["status"], "draft")
         self.assertEqual(json.loads(self.post("a")["safety"])["verdict"], "nudity")
@@ -203,6 +224,41 @@ class GateTest(unittest.TestCase):
         self.assertTrue(safety.step(self.conn, self.cfg, FakeLLM("nudity"), {}))
         self.assertEqual((self.post("a")["status"], self.post("a")["plan_day"]), ("draft", None))
         self.assertEqual(self.publish(), [])
+
+    def test_a_clear_plan_stays_planned(self):
+        self.planned("a", "auto_picked")
+        self.assertTrue(safety.step(self.conn, self.cfg, FakeLLM("clear"), {}))
+        self.assertEqual((self.post("a")["status"], self.post("a")["slot"]), ("auto_picked", "12:00"))
+        self.assertFalse(safety.step(self.conn, self.cfg, FakeLLM("clear"), {}))  # asked once
+
+    def deciding(self, cid, status, answer):
+        """A model during whose answer the owner decides on the clip."""
+        def chat(*_a, **_k):
+            posts.set_status(self.conn, self.cfg, cid, status, "owner")
+            return {"verdict": answer, "what": ""}
+        return mock.Mock(chat_json=chat)
+
+    def test_a_decision_made_during_the_check_wins(self):
+        self.add("a")
+        self.svc.llm = self.deciding("a", "rejected", "clear")
+        self.assertEqual(self.svc.autopick_if_due(), [])
+        self.assertEqual(self.post("a")["status"], "rejected")
+        self.planned("b", "auto_picked")
+        safety.step(self.conn, self.cfg, self.deciding("b", "approved", "nudity"), {})
+        self.assertEqual(self.post("b")["status"], "approved")
+
+    def test_publish_now_is_not_taken_back(self):
+        self.planned("a", "auto_picked", posted=json.dumps({"instagram": {"state": "queued", "by": "owner", "at": 1}}))
+        self.assertFalse(safety.step(self.conn, self.cfg, FakeLLM("nudity"), {}))
+        self.assertEqual(self.publish(), ["a"])
+
+    def test_a_failed_check_of_a_posted_clip_is_tried_again_later(self):
+        self.planned("a", "posted", planned_as="auto_picked", posted=json.dumps({"facebook": {"state": "done"}}))
+        safety.step(self.conn, self.cfg, FakeLLM(LLMRequestFailed("timeout")), {})
+        self.assertFalse(safety.step(self.conn, self.cfg, FakeLLM("clear"), {}))
+        with mock.patch.object(safety, "FAILED_AGAIN_S", -1):
+            self.assertTrue(safety.step(self.conn, self.cfg, FakeLLM("clear"), {}))
+        self.assertEqual(self.publish(), ["a"])
 
     def test_a_clip_out_on_one_platform_still_needs_the_check_on_the_next(self):
         self.planned("a", "posted", planned_as="auto_picked", posted=json.dumps({"facebook": {"state": "done"}}))
