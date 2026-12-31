@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import type { ModelServer, Models } from '~/utils/types'
+import { clock, modelIcon, switchSteps } from '~/utils/models'
 import { ago } from '~/utils/text'
 
 // Which model writes the captions and looks at clips: the servers clips knows, the one in use,
@@ -13,17 +14,25 @@ const blank = () => ({ url: '', name: '', model: '', key: '', vision: false, pla
 const form = reactive(blank())
 
 const moving = computed(() => data.value?.switch?.state === 'running')
-let timer: ReturnType<typeof setInterval> | undefined
-watch(moving, (on) => {
-  clearInterval(timer)
-  if (on) timer = setInterval(() => refresh(), 3000)
-}, { immediate: true })
-onBeforeUnmount(() => clearInterval(timer))
+const chosen = computed(() => data.value?.servers.find(s => s.id === data.value?.choice))
 
-const items = computed(() => [
-  { value: 'auto', label: 'First available', description: 'The first model in this list that is running and can do the job.' },
-  ...(data.value?.servers ?? []).map(s => ({ value: s.id, label: `Only ${s.name}`, description: 'Clips waits while it is off.' }))
-])
+// While a switch runs: ask again every 2 seconds and let the clock tick in between.
+const tick = ref(Date.now())
+const fetchedAt = ref(Date.now())
+watch(data, () => { fetchedAt.value = tick.value = Date.now() })
+const elapsed = computed(() => {
+  const sw = data.value?.switch
+  return sw ? sw.now - sw.at + (tick.value - fetchedAt.value) / 1000 : 0
+})
+let timers: ReturnType<typeof setInterval>[] = []
+const stopTimers = () => { timers.forEach(clearInterval); timers = [] }
+watch(moving, (on, was) => {
+  stopTimers()
+  if (on) timers = [setInterval(() => refresh(), 2000), setInterval(() => { tick.value = Date.now() }, 1000)]
+  else if (was && data.value?.switch?.state === 'done') api.done(`${data.value.switch.name} is running now`)
+}, { immediate: true })
+onBeforeUnmount(stopTimers)
+
 const STATE = {
   ready: { label: 'Ready', color: 'success' },
   loading: { label: 'Loading', color: 'warning' },
@@ -46,14 +55,20 @@ async function act(what: string, body: Record<string, unknown>) {
   data.value = res.models
   return true
 }
-async function start(s: ModelServer) {
-  const others = (data.value?.servers ?? []).filter(o => o.switchable && o.id !== s.id && o.state !== 'off').map(o => o.name)
+/** Choosing a model that is off also starts it: a choice that only waits looks like nothing happened. */
+async function pick(id: string) {
+  const v = data.value
+  if (!v || busy.value || moving.value) return
+  const s = v.servers.find(o => o.id === id)
+  if (!s) return void (v.choice !== 'auto' && await act('auto', { action: 'choose', id: 'auto' }))
+  if (s.state !== 'off') return void (v.choice !== id && await act(id, { action: 'use', id }))
+  const others = v.servers.filter(o => o.switchable && o.id !== id && o.state !== 'off').map(o => o.name)
   const ok = await confirm({
     title: `Switch to ${s.name}?`,
     description: `${others.length ? `${others.join(' and ')} stops first, also for anything else that is using it. ` : ''}It takes a minute or two.${s.vision ? '' : ' This model cannot see images: automatic posts wait, because the nudity check needs a model that can.'}`,
     confirmLabel: 'Switch'
   })
-  if (ok) await act(s.id, { action: 'switch', id: s.id })
+  if (ok) await act(id, { action: 'use', id })
 }
 async function drop(s: ModelServer) {
   if (await confirm({ title: `Remove ${s.name}?`, description: 'Clips forgets its address and key. The server itself is not touched.', confirmLabel: 'Remove', color: 'error' })) await act(s.id, { action: 'remove', id: s.id })
@@ -72,34 +87,71 @@ async function add() {
     <LoadError v-if="error" :message="error.message" @retry="refresh()" />
     <USkeleton v-else-if="!data" class="h-32 rounded-xl" />
     <template v-else>
-      <UAlert v-if="moving" color="info" variant="subtle" icon="i-lucide-loader-circle" :title="`Switching to ${data.switch!.name}`" :description="`${data.switch!.step}. Captions wait until it is done.`" :ui="{ icon: 'animate-spin' }" />
+      <div v-if="moving" class="space-y-3 rounded-xl border border-info/40 bg-info/10 p-4 text-sm" role="status">
+        <div class="flex items-baseline justify-between gap-3">
+          <p class="font-medium">
+            Switching to {{ data.switch!.name }}
+          </p>
+          <p class="text-xs text-muted tabular-nums" aria-hidden="true">
+            {{ clock(elapsed) }}<template v-if="data.switch!.usual_s">, last time {{ clock(data.switch!.usual_s) }}</template>
+          </p>
+        </div>
+        <ol class="space-y-2">
+          <li v-for="step in switchSteps(data.switch!)" :key="step.label" class="flex items-center gap-2" :class="step.state === 'next' ? 'text-dimmed' : ''">
+            <UIcon v-if="step.state === 'done'" name="i-lucide-circle-check" class="size-4 shrink-0 text-success" />
+            <UIcon v-else-if="step.state === 'failed'" name="i-lucide-circle-x" class="size-4 shrink-0 text-error" />
+            <UIcon v-else-if="step.state === 'now'" name="i-lucide-loader-circle" class="size-4 shrink-0 animate-spin text-info" />
+            <UIcon v-else name="i-lucide-circle" class="size-4 shrink-0" />
+            {{ step.label }}
+          </li>
+        </ol>
+        <p class="text-xs text-muted">
+          Captions wait until it is done. You can leave this page.
+        </p>
+      </div>
       <UAlert v-else-if="data.switch?.state === 'failed'" color="error" variant="subtle" icon="i-lucide-circle-alert" :title="`The switch to ${data.switch.name} failed ${ago(data.switch.at)}`" :description="data.switch.error" />
-      <UAlert v-if="!moving && !data.using" color="warning" variant="subtle" icon="i-lucide-clock" title="No model is running for clips" description="Captions and automatic posts wait until one is." />
+      <UAlert
+        v-if="!moving && !data.using" color="warning" variant="subtle" icon="i-lucide-clock"
+        :title="chosen ? `Clips waits for ${chosen.name}` : 'No model is running for clips'"
+        :description="chosen ? `You chose ${chosen.name}, and it is ${chosen.state === 'loading' ? 'still loading' : chosen.state === 'off' ? 'off' : 'not answering'}.` : 'Captions and automatic posts wait until one is. Pick one below to start it.'"
+        :actions="chosen?.state === 'off' && chosen.switchable ? [{ label: `Start ${chosen.name}`, icon: 'i-lucide-power', color: 'warning', variant: 'solid', onClick: () => pick(chosen!.id) }] : []"
+      />
       <UAlert v-else-if="!moving && blind" color="warning" variant="subtle" icon="i-lucide-eye-off" title="This model cannot see images" description="Captions use the words only. Automatic posts wait, because the nudity check needs a model that can see." />
 
-      <ul class="divide-y divide-default overflow-hidden rounded-xl border border-default">
-        <li v-for="s in data.servers" :key="s.id" class="flex flex-wrap items-center gap-x-3 gap-y-2 p-3 text-sm">
-          <div class="min-w-0 flex-1 basis-48">
-            <p class="flex flex-wrap items-center gap-2 font-medium">
-              {{ s.name }}
-              <UBadge :label="STATE[s.state].label" :color="STATE[s.state].color" variant="subtle" size="sm" />
-              <UBadge v-if="s.id === data.using" label="In use" color="primary" variant="subtle" size="sm" />
-            </p>
-            <p class="break-words text-xs text-muted">
-              {{ s.model }}, {{ s.vision ? 'sees images' : 'text only' }}<template v-if="s.address">, {{ s.address }}</template>
-            </p>
-            <p v-if="s.problem" class="text-xs text-error">
-              {{ s.problem }}
-            </p>
-          </div>
-          <UButton v-if="s.switchable && s.state === 'off'" label="Switch to this" icon="i-lucide-power" color="neutral" variant="soft" size="sm" :loading="busy === s.id" :disabled="moving || !!busy" @click="start(s)" />
-          <UButton v-if="s.source === 'added'" icon="i-lucide-trash-2" color="neutral" variant="ghost" size="sm" square :aria-label="`Remove ${s.name}`" :disabled="!!busy" @click="drop(s)" />
+      <ul class="divide-y divide-default overflow-hidden rounded-xl border border-default" aria-label="Model clips uses">
+        <li>
+          <button type="button" class="flex w-full items-center gap-3 p-3 text-left text-sm transition-colors enabled:cursor-pointer enabled:hover:bg-elevated/50 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-primary" :aria-pressed="data.choice === 'auto'" :disabled="moving || !!busy" @click="pick('auto')">
+            <span class="grid size-9 shrink-0 place-items-center rounded-lg bg-elevated"><UIcon name="i-lucide-wand-sparkles" class="size-5" /></span>
+            <span class="min-w-0 flex-1">
+              <span class="block font-medium">Automatic</span>
+              <span class="block text-xs text-muted">Whichever model below is running, the first one if several are</span>
+            </span>
+            <UIcon :name="busy === 'auto' ? 'i-lucide-loader-circle' : data.choice === 'auto' ? 'i-lucide-circle-check' : 'i-lucide-circle'" class="size-5 shrink-0" :class="[data.choice === 'auto' ? 'text-primary' : 'text-dimmed', busy === 'auto' && 'animate-spin']" />
+          </button>
+        </li>
+        <li v-for="s in data.servers" :key="s.id" class="flex items-center">
+          <button type="button" class="flex min-w-0 flex-1 items-center gap-3 p-3 text-left text-sm transition-colors enabled:cursor-pointer enabled:hover:bg-elevated/50 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-primary" :aria-pressed="data.choice === s.id" :disabled="moving || !!busy" @click="pick(s.id)">
+            <span class="grid size-9 shrink-0 place-items-center rounded-lg bg-elevated"><UIcon :name="modelIcon(s.model, s.name)" class="size-5" /></span>
+            <span class="min-w-0 flex-1">
+              <span class="flex flex-wrap items-center gap-2 font-medium">
+                {{ s.name }}
+                <UBadge :label="STATE[s.state].label" :color="STATE[s.state].color" variant="subtle" size="sm" />
+                <UBadge v-if="s.id === data.using" label="In use" color="primary" variant="subtle" size="sm" />
+              </span>
+              <span class="block break-words text-xs text-muted">
+                {{ s.model }}, {{ s.vision ? 'sees images' : 'text only' }}<template v-if="s.address">, {{ s.address }}</template>
+              </span>
+              <span v-if="s.problem && !moving" class="block text-xs text-error">{{ s.problem }}</span>
+              <span v-else-if="s.state === 'off' && s.switchable && !moving" class="block text-xs text-muted">Choose it to start it</span>
+            </span>
+            <UIcon :name="busy === s.id ? 'i-lucide-loader-circle' : data.choice === s.id ? 'i-lucide-circle-check' : 'i-lucide-circle'" class="size-5 shrink-0" :class="[data.choice === s.id ? 'text-primary' : 'text-dimmed', busy === s.id && 'animate-spin']" />
+          </button>
+          <UButton v-if="s.source === 'added'" icon="i-lucide-trash-2" color="neutral" variant="ghost" size="sm" square class="mr-2" :aria-label="`Remove ${s.name}`" :disabled="moving || !!busy" @click="drop(s)" />
         </li>
       </ul>
-
-      <UFormField label="Clips uses">
-        <USelect :model-value="data.choice" :items="items" class="w-full sm:w-80" :disabled="!!busy" @update:model-value="v => act('choose', { action: 'choose', id: v })" />
-      </UFormField>
+      <p class="text-xs text-muted">
+        This list comes from clips.toml on the server and from the models you add here. Clips does not search your network for others.
+      </p>
 
       <div class="flex flex-wrap gap-2">
         <UButton :label="adding ? 'Cancel' : 'Add a model'" :icon="adding ? 'i-lucide-x' : 'i-lucide-plus'" color="neutral" variant="soft" size="sm" @click="adding = !adding" />

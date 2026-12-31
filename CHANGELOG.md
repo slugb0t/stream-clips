@@ -10,7 +10,7 @@ All notable changes to this project are listed here. The format follows [Keep a 
 - A check of our calls into MediaPipe and faster-whisper, run with the real packages on CPU when their pins or the code that uses them changes. It found that MediaPipe also needs `libgl1`, now listed with the other system packages.
 - Use a shared llama.cpp server: `[llm]` now takes an API key file, a fixed slot, sampling settings and a vision switch, and drafts wait while the server is busy unless a post is due soon. Each answer's speed goes to `llm.log` as one JSON line.
 - Several model servers instead of one: list them in clips.toml, add them on the Settings page or with `clips model`. Clips uses the first one that is running and can do the job, or only the one you choose. Work that needs images waits for a model that can see.
-- A switch between two models in Proxmox containers that share a GPU, on the Settings page and as `clips model switch`. It stops one before it starts the other. Clips never switches by itself.
+- A switch between two models in Proxmox containers that share a GPU, on the Settings page and as `clips model switch`. It stops one before it starts the other, and the Settings page shows each step while it runs. Choosing a model there that is off also starts it. Clips never switches by itself.
 - A nudity check before an auto-picked clip goes out by itself: the caption model looks at two frames for every second of the finished clip. Frames that look suspicious get a second look, larger and one by one. If it finds nudity, is not sure or cannot check, the clip is held for you and the next best one is checked. It needs a caption model with vision; `[safety] enabled = false` turns it off. It lowers the risk but does not catch everything.
 
 ### Changed

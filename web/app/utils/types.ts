@@ -358,7 +358,18 @@ export interface Models {
   choice: string
   servers: ModelServer[]
   using: string | null
-  switch: { target: string, name: string, state: 'running' | 'done' | 'failed', step: string, error?: string, at: number } | null
+  switch: {
+    target: string
+    name: string
+    state: 'running' | 'done' | 'failed'
+    stage?: 'stop' | 'start' | 'load' | 'back'
+    stops?: string[]
+    step: string
+    error?: string
+    at: number
+    now: number
+    usual_s?: number | null
+  } | null
 }
 
 export interface Automation {

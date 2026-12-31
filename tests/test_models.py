@@ -248,6 +248,36 @@ class ModelsTest(unittest.TestCase):
                          [("shutdown", 1), ("start", 2), ("shutdown", 2), ("start", 1)])
         self.assertIn("Started Eyes again", st["error"])
 
+        self.assertEqual(models.choice(self.conn, self.cfg), "auto")
+
+    def test_the_choice_moves_with_a_switch_and_comes_back_when_it_fails(self):
+        self.two()
+        models.choose(self.conn, self.cfg, "eyes", "t")
+        self.assertEqual(self.switch(FakePool(1))["state"], "done")
+        self.assertEqual(models.choice(self.conn, self.cfg), "words")
+        self.eyes.routes["/health"] = (500, {}, 0)
+        with mock.patch.object(models.time, "time", side_effect=iter(range(0, 10**6, 20)).__next__):
+            self.assertEqual(self.switch(FakePool(2), "eyes")["state"], "failed")
+        self.assertEqual(models.choice(self.conn, self.cfg), "words")
+
+    def test_using_a_model_that_is_off_starts_it(self):
+        self.two()
+        fake, begun = FakePool(1), []
+        with mock.patch.object(models.Proxmox, "call", side_effect=fake.call), \
+                mock.patch.object(models, "switch_in_background", side_effect=lambda _cfg, st: begun.append(st)):
+            code, res = models.handle(self.conn, self.cfg, {"action": "use", "id": "eyes"}, "t")  # runs already
+            self.assertEqual((code, res["models"]["choice"], begun), (200, "eyes", []))
+            models.choose(self.conn, self.cfg, "auto", "t")
+            code, res = models.handle(self.conn, self.cfg, {"action": "use", "id": "words"}, "t")
+            self.assertEqual((code, res["models"]["choice"], res["models"]["switch"]["state"]), (200, "words", "running"))
+            self.assertNotIn("run", res["models"]["switch"])
+            seen = []
+            real = db.meta_set
+            with mock.patch.object(models.db, "meta_set", side_effect=lambda c, k, v: (seen.append(v.get("stage")) if k == models.SWITCH else None, real(c, k, v))):
+                st = models.run_switch(self.conn, self.cfg, begun[0], wait=lambda _s: None)
+        self.assertEqual((st["state"], st["stops"], list(dict.fromkeys(seen))), ("done", ["Eyes"], ["stop", "start", "load"]))
+        self.assertIn("words", db.meta_get(self.conn, models.SWITCH_TOOK))
+
     def test_a_replaced_switch_stops_touching_containers(self):
         self.two()
         fake = FakePool(1)

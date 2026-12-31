@@ -28,7 +28,7 @@ from .llm import LLMUnavailable, LocalLLM, on_private_network
 
 log = logging.getLogger("clips.models")
 
-ADDED, CHOICE, SWITCH = "llm_servers", "llm_choice", "llm_switch"  # rows in meta
+ADDED, CHOICE, SWITCH, SWITCH_TOOK = "llm_servers", "llm_choice", "llm_switch", "llm_switch_took"  # rows in meta
 AUTO, OWN = "auto", "local"
 PROBE_S = 15.0  # how long an answer to "are you there?" is reused
 SWITCH_QUIET_S = 120.0  # a switch without a sign of life for this long was cut off (service restart)
@@ -318,8 +318,16 @@ class Proxmox:
         return (self.call("GET", guest, "current") or {}).get("status") == "running"
 
 
+def is_off(conn, cfg, sid: str) -> bool:
+    """Whether the server's container can be started here and is not running."""
+    s = next((s for s in servers(conn, cfg) if s["id"] == sid), None)
+    px = Proxmox(cfg)
+    return bool(s and s["source"] == "file" and s.get("guest") and px.ready) and not px.running(s["guest"])
+
+
 def switch_state(conn) -> dict | None:
-    """The last switch: {target, state: running|done|failed, step, error, at, beat, run}."""
+    """The last switch: {target, name, stops, state: running|done|failed, stage: stop|start|load|back,
+    step, error, at, stage_at, beat, run, before, took_s, usual_s}."""
     st = db.meta_get(conn, SWITCH)
     if not isinstance(st, dict):
         return None
@@ -328,8 +336,9 @@ def switch_state(conn) -> dict | None:
     return st
 
 
-def begin_switch(conn, cfg, sid: str, by: str) -> dict:
-    """Checks and books a switch; run_switch does it."""
+def begin_switch(conn, cfg, sid: str, by: str, pin: bool = False) -> dict:
+    """Checks and books a switch; run_switch does it. A fixed choice moves along with it, and `pin`
+    makes the target the fixed choice."""
     target = next((s for s in servers(conn, cfg) if s["id"] == sid), None)
     if target is None or target.get("source") != "file" or not target.get("guest"):
         raise ModelError("This model has no container to start.")
@@ -339,9 +348,14 @@ def begin_switch(conn, cfg, sid: str, by: str) -> dict:
         now = switch_state(conn)
         if now and now["state"] == "running":
             raise ModelError("A switch is already running.")
-        st = {"target": sid, "name": target["name"], "state": "running", "step": "Starting", "at": time.time(),
-              "beat": time.time(), "run": uuid.uuid4().hex}
+        t, usual = time.time(), db.meta_get(conn, SWITCH_TOOK, {})
+        before = choice(conn, cfg)
+        st = {"target": sid, "name": target["name"], "stops": [], "state": "running", "stage": "stop", "step": "Starting",
+              "at": t, "stage_at": t, "beat": t, "run": uuid.uuid4().hex, "before": before,
+              "usual_s": usual.get(sid) if isinstance(usual, dict) else None}
         db.meta_set(conn, SWITCH, st)
+        if pin or before != AUTO:  # clips must not keep waiting for a model that was just stopped
+            db.meta_set(conn, CHOICE, sid)
         db.event(conn, "model_switch", detail={"by": by, "to": sid})
     return st
 
@@ -382,7 +396,7 @@ def run_switch(conn, cfg, st: dict, wait=time.sleep) -> dict:
             return ""
         names = " and ".join(s["name"] for s in stopped)
         try:
-            save(step=f"Going back to {names}")
+            save(stage="back", stage_at=time.time(), step=f"Going back to {names}")
             if started and px.running(target["guest"]):
                 stop(target)
             again = [s for s in stopped if not px.running(s["guest"])]
@@ -393,29 +407,40 @@ def run_switch(conn, cfg, st: dict, wait=time.sleep) -> dict:
             return f" Going back to {names} failed too: {exc}."
         return f" Started {' and '.join(s['name'] for s in again)} again." if again else ""
 
+    def failed(text: str) -> None:
+        """Ends the switch and gives back the choice it took, unless the owner changed it since."""
+        with db.tx(conn):
+            if db.meta_get(conn, CHOICE, AUTO) == target["id"]:
+                db.meta_set(conn, CHOICE, st.get("before") or AUTO)
+        save(state="failed", error=text)
+
     try:
         try:
-            for s in listed:
-                if s["guest"] != target["guest"] and px.running(s["guest"]):
-                    save(step=f"Stopping {s['name']}")
-                    stopped.append(s)
-                    stop(s)
+            on = [s for s in listed if s["guest"] != target["guest"] and px.running(s["guest"])]
+            save(stops=[s["name"] for s in on])
+            for s in on:
+                save(step=f"Stopping {s['name']}")
+                stopped.append(s)
+                stop(s)
             if not px.running(target["guest"]):
-                save(step=f"Starting {target['name']}")
+                save(stage="start", stage_at=time.time(), step=f"Starting {target['name']}")
                 started = True
                 px.call("POST", target["guest"], "start")
-            save(step=f"Loading {target['name']}")
+            save(stage="load", stage_at=time.time(), step=f"Loading {target['name']}")
             client = LocalLLM(client_cfg(cfg, target))
             until(lambda: not client.away(), 240, f"{target['name']} started but does not answer")
             save(state="done", step="", took_s=round(time.time() - st["at"]))
+            if stopped and started:  # a full switch: how long to expect next time
+                usual = db.meta_get(conn, SWITCH_TOOK, {})
+                db.meta_set(conn, SWITCH_TOOK, {**(usual if isinstance(usual, dict) else {}), target["id"]: st["took_s"]})
         except ModelError as exc:
             back = go_back()
-            save(state="failed", error=f"{exc}.{back}" if back else str(exc))
+            failed(f"{exc}.{back}" if back else str(exc))
         except SwitchReplaced:
             raise
         except Exception as exc:  # noqa: BLE001  the owner's page must not wait forever
             log.exception("model switch failed")
-            save(state="failed", error=f"{exc.__class__.__name__}.{go_back()}")
+            failed(f"{exc.__class__.__name__}.{go_back()}")
     except SwitchReplaced:
         log.warning("model switch to %s ended, another one took over", st["target"])
         return {**st, "state": "failed", "error": "Another switch took over."}
@@ -440,16 +465,22 @@ def view(conn, cfg) -> dict:
     from concurrent.futures import ThreadPoolExecutor
 
     listed, chosen, px = servers(conn, cfg), choice(conn, cfg), Proxmox(cfg)
+    st = switch_state(conn)
+    moving = st["target"] if st and st["state"] == "running" else None
 
     def one(s):
         client = LocalLLM(client_cfg(cfg, s))
-        why = client.away() if client.external else ""
-        off = False
-        if why and s.get("guest") and px.ready:
+        off, trouble = False, ""
+        if s.get("guest") and px.ready:  # asked first: a stopped container only answers with a timeout
             try:
                 off = not px.running(s["guest"])
             except ModelError as exc:
-                why = str(exc)
+                trouble = str(exc)
+        why = client.away() if client.external and not off else ""
+        if why and trouble:
+            why = trouble
+        if why and moving == s["id"]:  # its container is up, the server in it is not yet
+            why = "loading its model"
         state = "off" if off else "loading" if "loading" in why else "away" if why else "ready"
         return {"id": s["id"], "name": s["name"], "model": client.cfg.get("model_name", ""), "vision": client.vision,
                 "source": s["source"], "address": "" if s["source"] == "own" else urlsplit(str(s["url"])).netloc.split("@")[-1],
@@ -459,7 +490,8 @@ def view(conn, cfg) -> dict:
     with ThreadPoolExecutor(max_workers=8) as pool:
         rows = list(pool.map(one, listed))
     using = next((r for r in rows if r["state"] == "ready" and chosen in (AUTO, r["id"])), None)
-    return {"choice": chosen, "servers": rows, "using": using["id"] if using else None, "switch": switch_state(conn)}
+    return {"choice": chosen, "servers": rows, "using": using["id"] if using else None,
+            "switch": {k: v for k, v in st.items() if k not in ("run", "beat")} | {"now": time.time()} if st else None}
 
 
 def handle(conn, cfg, body: dict, by: str) -> tuple[int, dict]:
@@ -467,6 +499,13 @@ def handle(conn, cfg, body: dict, by: str) -> tuple[int, dict]:
     try:
         if action == "choose":
             msg = choose(conn, cfg, sid, by)
+        elif action == "use":  # the Settings page: only this model, and start it when it is off
+            if is_off(conn, cfg, sid):
+                st = begin_switch(conn, cfg, sid, by, pin=True)
+                switch_in_background(cfg, dict(st))
+                msg = f"Switching to {st['name']}"
+            else:
+                msg = choose(conn, cfg, sid, by)
         elif action == "add":
             msg = add(conn, cfg, body, by)
         elif action == "remove":
