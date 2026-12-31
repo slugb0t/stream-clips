@@ -67,7 +67,7 @@ const ELSEWHERE = [
     <PageBody>
       <LoadError v-if="error" :message="error.message" @retry="refresh()" />
       <template v-else-if="data">
-        <nav aria-label="Settings sections" class="sticky top-[calc(3.5rem+env(safe-area-inset-top))] z-20 -mx-4 flex gap-2 overflow-x-auto border-y border-default bg-default/95 px-4 py-3 backdrop-blur sm:-mx-6 sm:px-6 [&>a]:shrink-0">
+        <nav aria-label="Settings sections" class="sticky top-[calc(3.5rem+env(safe-area-inset-top))] z-20 -mx-4 flex gap-2 overflow-x-auto border-y border-default bg-default/95 px-4 py-3 backdrop-blur [&>a]:shrink-0">
           <UButton to="#connections" label="Connections" icon="i-lucide-plug" color="neutral" variant="soft" size="sm" />
           <UButton to="#automation" label="Automation" icon="i-lucide-workflow" color="neutral" variant="soft" size="sm" />
           <UButton to="#daily-goal" label="Posting" icon="i-lucide-calendar" color="neutral" variant="soft" size="sm" />
