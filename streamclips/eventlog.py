@@ -347,6 +347,13 @@ def describe(kind: str, login: str, detail, cfg=None, name=None) -> dict:
         changes = dd.get("changes") or []
         text = f"{len(changes)} setting{'s' if len(changes) != 1 else ''} changed. New work uses the saved values."
         link = "/settings#server"
+    elif kind in ("model_choice", "model_added", "model_removed", "model_switch", "model_switch_done"):
+        g, icon, tone, link = "system", "i-lucide-brain", "info", "/settings#model"
+        title = {"model_choice": "Model choice changed", "model_added": "Model added", "model_removed": "Model removed",
+                 "model_switch": "Model switch started"}.get(kind, "Model switched")
+        text = str(dd.get("choice") or dd.get("id") or dd.get("to") or "").replace("auto", "First available") + "."
+        if dd.get("state") == "failed":
+            tone, title, text = "error", "Model switch failed", _short_err(dd.get("error") or "")
     elif kind == "monitor_error":
         g, icon, tone, title, text = "system", "i-lucide-circle-alert", "error", "Monitor error", _short_err(d)
     elif kind == "poll_failed":

@@ -54,6 +54,23 @@ vision = true   # the server has the vision file; false skips images
 Plain `http://` sends the key unencrypted, so keep the server on a private network or VPN,
 or put it behind HTTPS. All settings are in [config/clips.example.toml](config/clips.example.toml).
 
+### Choose between model servers
+
+List several servers as `[[llm.servers]]` in `clips.toml`, or add them on the Settings page or
+with `clips model add`. Servers added there must be on your private network. The app uses the
+first one that is running and can do the job, or only the one you choose. Work that needs
+images, such as the nudity check, waits for a model that can see.
+
+```sh
+clips model list
+clips model add --url http://<server address>:8080 --vision --key   # asks for the key
+clips model use auto        # or an id from the list
+clips model switch <id>     # stop one Proxmox container, start the other
+```
+
+The switch is for two models that share a GPU and needs `[llm.proxmox]`. The app never switches
+by itself.
+
 ## Documentation
 
 The separate [stream-clip-docs repository](https://github.com/slugb0t/stream-clip-docs) contains the VitePress site, short guides, and detailed reference pages:

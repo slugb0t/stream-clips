@@ -62,7 +62,34 @@ def _free_port() -> int:
 
 
 SAMPLING_KEYS = ("top_p", "top_k", "presence_penalty")  # sent only when set; unset = the server's default
-AWAY_STATUS = {502: "unavailable", 503: "unavailable", 504: "did not answer in time"}
+AWAY_STATUS = {429: "is busy", 502: "unavailable", 503: "unavailable", 504: "did not answer in time"}
+
+
+def mismatch(value, schema: dict, at: str = "answer") -> str:
+    """"" when the value fits the schema, else what does not. Knows the parts clips' schemas use."""
+    kinds = {"object": dict, "array": list, "string": str, "integer": int, "number": (int, float), "boolean": bool}
+    want = schema.get("type")
+    if isinstance(want, str) and want in kinds and (
+            not isinstance(value, kinds[want]) or (isinstance(value, bool) and want != "boolean")):
+        return f"{at} is not a {want}"
+    if "enum" in schema and value not in schema["enum"]:
+        return f"{at} is not one of the choices"
+    if isinstance(value, dict):
+        for key in schema.get("required", []):
+            if key not in value:
+                return f"{at}.{key} is missing"
+        for key, sub in schema.get("properties", {}).items():
+            if key in value and (wrong := mismatch(value[key], sub, f"{at}.{key}")):
+                return wrong
+    if isinstance(value, list):
+        if len(value) < schema.get("minItems", 0) or len(value) > schema.get("maxItems", len(value)):
+            return f"{at} has {len(value)} entries"
+        for i, item in enumerate(value):
+            if isinstance(schema.get("items"), dict) and (wrong := mismatch(item, schema["items"], f"{at}[{i}]")):
+                return wrong
+    if isinstance(value, (int, float)) and not schema.get("minimum", value) <= value <= schema.get("maximum", value):
+        return f"{at} is out of range"
+    return ""
 
 
 class LocalLLM:
@@ -97,7 +124,7 @@ class LocalLLM:
     def _headers(self) -> dict:
         path = (self.cfg.get("api_key_file") or "").strip() if self.external else ""
         if not path:
-            return {}
+            return {"Authorization": f"Bearer {self._key}"} if self._key else {}
         if self._key is None:
             try:
                 key = Path(path).read_text(encoding="utf-8").strip()
@@ -107,6 +134,48 @@ class LocalLLM:
                 raise LLMUnavailable(f"llm.api_key_file {path} is empty")
             self._key = key.splitlines()[0].strip()
         return {"Authorization": f"Bearer {self._key}"}
+
+    @property
+    def _verify(self) -> str | bool:
+        """The CA certificate to trust for an https server of your own, else the usual ones."""
+        return (self.cfg.get("ca_file") or "").strip() or True
+
+    def _get(self, path: str):
+        import requests
+
+        try:
+            return requests.get(self.base + path, headers=self._headers(), timeout=5, verify=self._verify)
+        except (requests.RequestException, OSError) as exc:
+            raise LLMUnavailable(f"not reachable ({exc.__class__.__name__})") from None
+
+    def away(self) -> str:
+        """"" when the shared server answers and is ready, else why not. Does not wake a sleeping model."""
+        try:
+            r = self._get("/health")
+            if r.status_code == 404:  # not llama.cpp
+                r = self._get("/v1/models")
+        except LLMUnavailable as exc:
+            return str(exc)
+        if r.status_code == 200:
+            try:
+                said = r.json()
+            except ValueError:
+                return ""
+            # a gateway in front of the model is up before the model behind it is
+            return "loading its model" if isinstance(said, dict) and said.get("upstream", "up") != "up" else ""
+        return "loading its model" if r.status_code == 503 and "loading" in r.text.lower() else f"HTTP {r.status_code}"
+
+    def models(self) -> list[str]:
+        """The names of the models the server offers."""
+        r = self._get("/v1/models")
+        if r.status_code in (401, 403):
+            raise LLMUnavailable("it needs a valid API key")
+        try:
+            if r.status_code != 200:
+                raise ValueError
+            return [str(m["id"]) for m in r.json()["data"]]
+        except (ValueError, KeyError, TypeError):
+            raise LLMUnavailable(f"no list of models at /v1/models (HTTP {r.status_code})") from None
 
     def _number(self, key: str) -> int | float:
         """A sampling setting as a number. A bad value is a settings error: wait, show it, keep the queue."""
@@ -201,7 +270,7 @@ class LocalLLM:
         import requests
 
         try:
-            r = requests.get(self.base + "/slots", headers=self._headers(), timeout=5)
+            r = requests.get(self.base + "/slots", headers=self._headers(), timeout=5, verify=self._verify)
             slots = r.json() if r.status_code == 200 else None
         except (requests.RequestException, ValueError, LLMUnavailable):
             return False
@@ -249,11 +318,15 @@ class LocalLLM:
         if images:
             content = [{"type": "text", "text": user}] + [
                 {"type": "image_url", "image_url": {"url": u}} for u in images]
+        by_prompt = self.external and self.cfg.get("json_mode") == "object"
+        if by_prompt:  # a server that takes no schema: ask for it in words, check the answer below
+            system += "\n\nAnswer with one JSON object that follows this JSON schema, nothing else:\n" + json.dumps(schema)
         body = {
             "messages": [{"role": "system", "content": system}, {"role": "user", "content": content}],
             "temperature": float(self.cfg["temperature"] if temperature is None else temperature),
             "max_tokens": int(self.cfg["max_tokens"] if max_tokens is None else max_tokens),
-            "response_format": {"type": "json_schema", "json_schema": {"name": "post", "schema": schema}},
+            "response_format": {"type": "json_object"} if by_prompt else
+                               {"type": "json_schema", "json_schema": {"name": "post", "schema": schema}},
             # Short creative output: no hidden reasoning pass (Qwen-style chat templates).
             "chat_template_kwargs": {"enable_thinking": False},
         }
@@ -267,7 +340,8 @@ class LocalLLM:
         headers = self._headers()
         timeout = float(self.cfg["request_timeout_s"])
         try:
-            r = requests.post(self.base + "/v1/chat/completions", json=body, headers=headers, timeout=timeout)
+            r = requests.post(self.base + "/v1/chat/completions", json=body, headers=headers, timeout=timeout,
+                              verify=self._verify)
         except requests.RequestException as exc:
             if self.external:  # server down, restarting or overloaded: wait, the clip is not at fault
                 if isinstance(exc, requests.Timeout):
@@ -299,4 +373,6 @@ class LocalLLM:
             raise LLMRequestFailed(self._clean(f"model returned invalid JSON: {text[:200]}")) from exc
         if not isinstance(out, dict):  # every schema here is an object
             raise LLMRequestFailed(self._clean(f"model returned no JSON object: {text[:200]}"))
+        if by_prompt and (wrong := mismatch(out, schema)):
+            raise LLMRequestFailed(self._clean(f"the answer does not fit: {wrong}"))
         return out

@@ -111,6 +111,26 @@ port = 8090
 # presence_penalty = 1.5
 # defer_max_min = 60  # new drafts wait while another slot is busy, unless a post is due sooner
 
+# Several model servers, in order of preference: the first one that answers and can do the job is
+# used, or the one chosen on the Settings page. They replace url and the built-in server above.
+# More can be added on the Settings page or with `clips model add`.
+# [[llm.servers]]
+# id = "vision"
+# name = "Qwen3.8"
+# url = "http://192.168.1.21:8080"
+# model_name = "Qwen3.8-27B-UD-Q4_K_M"
+# api_key_file = "/etc/clips/secrets/llm_vision"
+# vision = true  # needed for the nudity check, webcam layouts and screenshots
+# guest = 121  # its Proxmox container, only for the switch below
+#
+# Two servers in containers that share one GPU: the Settings page can stop one and start the other.
+# The token needs only VM.Audit and VM.PowerMgmt on those containers.
+# [llm.proxmox]
+# url = "https://192.168.1.10:8006"
+# node = "pve"
+# token_file = "/etc/clips/secrets/proxmox_token"  # user@realm!name=secret
+# ca_file = "/etc/clips/pve-root-ca.pem"
+
 [posts]
 # goal_enabled = true  # editable, or switch the goal off, in Settings
 # min_per_day = 2

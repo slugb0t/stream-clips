@@ -29,7 +29,8 @@ from zoneinfo import ZoneInfo
 
 from . import server_config, analytics, automation, autopost, caption_text, db, layout, posting_goal, safety, topclips, watch
 from .config import DEFAULTS, Config
-from .llm import LLMRequestFailed, LLMServerCrashed, LLMUnavailable, LocalLLM
+from .llm import LLMRequestFailed, LLMServerCrashed, LLMUnavailable
+from .models import ModelPool
 
 log = logging.getLogger("clips.posts")
 
@@ -385,7 +386,7 @@ class PostService:
         self.conn = db.connect(cfg["paths"]["state_db"])
         db.init(self.conn)
         log_dir = Path(cfg["paths"].get("log_dir", "/var/log/clips"))
-        self.llm = LocalLLM(cfg["llm"], log_dir / "llm.log" if log_dir.exists() else None)
+        self.llm = ModelPool(self.conn, cfg, log_dir / "llm.log" if log_dir.exists() else None)
         self.tz = ZoneInfo(cfg["run"]["timezone"])
         self.backoff_until = 0.0
         self.crash_retried: set[str] = set()  # clips already tried again after a server crash
@@ -616,7 +617,7 @@ class PostService:
                   score=score(rating, score_ratio(cand, self.cfg), verdict,
                               taste.table(self.conn, self.cfg).get(cand["login"], {}).get("bonus", 0.0),
                               analytics.trait_effect(self.conn, self.cfg, analytics.traits(self.conn, self.cfg), cand)[0]),
-                  model=self.cfg["llm"].get("model_name", ""),
+                  model=getattr(self.llm, "model_name", "") or self.cfg["llm"].get("model_name", ""),
                   prompt_version=PROMPT_VERSION, gen_s=round(time.time() - t0, 2),
                   error=None if options else "model returned no usable caption")
         db.meta_set(self.conn, "posts_llm_error", None)

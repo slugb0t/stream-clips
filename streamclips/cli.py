@@ -262,6 +262,39 @@ def _fb(cfg, args) -> int:
     return 2
 
 
+def cmd_model(cfg, args) -> int:
+    """`clips model`: the same list and actions as the Settings page."""
+    import getpass
+
+    from . import models
+
+    conn = db.connect(cfg["paths"]["state_db"])
+    db.init(conn)
+    try:
+        if args.model_cmd == "use":
+            print(models.choose(conn, cfg, args.id or models.AUTO, "cli"))
+        elif args.model_cmd == "add":
+            key = (getpass.getpass("API key: ") if sys.stdin.isatty() else sys.stdin.readline()) if args.key else ""
+            print(models.add(conn, cfg, {"url": args.url, "name": args.name, "model": args.model, "vision": args.vision,
+                                         "key": key, "json_mode": "object" if args.json_object else "schema"}, "cli"))
+        elif args.model_cmd == "remove":
+            print(models.remove(conn, cfg, args.id, "cli"))
+        elif args.model_cmd == "switch":
+            st = models.run_switch(conn, cfg, models.begin_switch(conn, cfg, args.id, "cli"))
+            print(f"{st['name']} is ready after {st['took_s']} s" if st["state"] == "done" else f"Failed: {st['error']}")
+            return 0 if st["state"] == "done" else 1
+        else:
+            v = models.view(conn, cfg)
+            print("Choice:", v["choice"])
+            for s in v["servers"]:
+                print(f"{'*' if s['id'] == v['using'] else ' '} {s['id']:20} {s['state']:8} "
+                      f"{'images' if s['vision'] else 'text':7} {s['model']}  {s['problem']}".rstrip())
+    except models.ModelError as exc:
+        print(exc, file=sys.stderr)
+        return 1
+    return 0
+
+
 def main(argv=None) -> int:
     p = argparse.ArgumentParser(prog="clips")
     p.add_argument("--config")
@@ -325,6 +358,15 @@ def main(argv=None) -> int:
     sp.add_argument("--username", default="", help="login: pick the Page linked to this Instagram account")
     sp = sub.add_parser("notify", help="Discord messages when a post fails: set, test, status, off")
     sp.add_argument("notify_cmd", choices=("set", "test", "status", "off"))
+    sp = sub.add_parser("model", help="model servers: list, use, add, remove, switch")
+    sp.add_argument("model_cmd", choices=("list", "use", "add", "remove", "switch"))
+    sp.add_argument("id", nargs="?", default="", help='use: "auto" or an id from the list')
+    sp.add_argument("--url", default="", help="add: the server's address on your network")
+    sp.add_argument("--name", default="", help="add: what to call it (default: the model's name)")
+    sp.add_argument("--model", default="", help="add: which of the server's models (default: its first)")
+    sp.add_argument("--vision", action="store_true", help="add: the model can see images")
+    sp.add_argument("--json-object", action="store_true", help="add: the server refuses JSON schemas")
+    sp.add_argument("--key", action="store_true", help="add: ask for the server's API key")
     sp = sub.add_parser("fb", help="Facebook Reels publishing (same login as ig): status, publish")
     sp.add_argument("fb_cmd", choices=("status", "publish"))
     sp.add_argument("candidate", nargs="?")
@@ -370,6 +412,8 @@ def main(argv=None) -> int:
                                               "gen_s", "error")}, indent=1, ensure_ascii=False))
     elif args.cmd == "ig":
         return _ig(cfg, args)
+    elif args.cmd == "model":
+        return cmd_model(cfg, args)
     elif args.cmd == "fb":
         return _fb(cfg, args)
     elif args.cmd == "notify":

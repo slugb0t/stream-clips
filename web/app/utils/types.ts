@@ -342,6 +342,25 @@ export interface SettingsData {
   config_path: string
 }
 
+export interface ModelServer {
+  id: string
+  name: string
+  model: string
+  vision: boolean
+  source: 'file' | 'own' | 'added'
+  address: string
+  state: 'ready' | 'loading' | 'away' | 'off'
+  problem: string
+  switchable: boolean
+}
+
+export interface Models {
+  choice: string
+  servers: ModelServer[]
+  using: string | null
+  switch: { target: string, name: string, state: 'running' | 'done' | 'failed', step: string, error?: string, at: number } | null
+}
+
 export interface Automation {
   enabled: boolean
   recording: boolean
