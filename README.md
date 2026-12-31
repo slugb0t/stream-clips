@@ -26,7 +26,7 @@ Discord are [optional connections](https://github.com/slugb0t/stream-clip-docs/b
 
 - Records watched streamers only in the categories you choose.
 - Finds chat activity spikes and renders captioned 1080x1920 clips.
-- Drafts post text and hashtags with a local model.
+- Drafts post text and hashtags with a local model, started on demand or on a shared llama.cpp server.
 - Provides a review queue, clip editor, posting plan, and results tracking.
 
 Review at your own pace. Switch between Grid and Feed on either device, edit the
@@ -35,6 +35,41 @@ hold the playing video for temporary **2× speed**.
 
 Track what works across platforms. Set your posting goal, choose an automatic
 schedule, or pause the pipeline and individual stages from Settings.
+
+### Use a shared model server
+
+By default the app starts its own llama.cpp server when there are captions to draft.
+If you already run one for other tools, point the app at it in `/etc/clips/clips.toml`.
+The app then never starts a second model, and waits while that server is away or busy.
+
+```toml
+[llm]
+url = "http://<server address>:8080"
+api_key_file = "/etc/clips/secrets/llm_api_key"  # one line, 0640 root:clips, never in clips.toml
+model_name = "<model alias>"
+slot = 1        # its own slot, so other users keep theirs
+vision = true   # the server has the vision file; false skips images
+```
+
+Plain `http://` sends the key unencrypted, so keep the server on a private network or VPN,
+or put it behind HTTPS. All settings are in [config/clips.example.toml](config/clips.example.toml).
+
+### Choose between model servers
+
+List several servers as `[[llm.servers]]` in `clips.toml`, or add them on the Settings page or
+with `clips model add`. Servers added there must be on your private network. The app uses the
+first one that is running and can do the job, or only the one you choose. Work that needs
+images, such as the nudity check, waits for a model that can see.
+
+```sh
+clips model list
+clips model add --url http://<server address>:8080 --vision --key   # asks for the key
+clips model use auto        # or an id from the list
+clips model switch <id>     # stop one Proxmox container, start the other
+```
+
+The switch is for two models that share a GPU and needs `[llm.proxmox]`. The app never switches
+by itself.
 
 ## Documentation
 

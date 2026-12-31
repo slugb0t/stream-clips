@@ -31,7 +31,7 @@
     "systemd",
     "streamlink",
     "faster-whisper",
-    "llama.cpp (post desk only)",
+    "llama.cpp server, local or shared (post desk only)",
     "Node.js 24 and pnpm (to build the review site)"
   ],
   "keywords": [

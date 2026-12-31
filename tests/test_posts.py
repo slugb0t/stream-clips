@@ -5,7 +5,7 @@ import subprocess
 import tempfile
 import time
 import unittest
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from unittest import mock
 
@@ -284,6 +284,107 @@ class DraftFailureTest(unittest.TestCase):
             self.assertIn("crashed", row["error"])
             self.assertEqual(svc._next_job(), (None, None, None))
             svc.conn.close()
+
+
+@unittest.skipUnless(HAVE_TZ, "no time zone database")
+class SharedServerDraftTest(unittest.TestCase):
+    """With a shared model server: the thumbnail follows llm.vision, and new drafts wait while the
+    server's other slot is busy unless a posting time is near."""
+
+    ANSWER = {"captions": ["no way"], "hashtags": [], "rating": 6, "reason": "fun"}
+
+    def setUp(self):
+        td = tempfile.TemporaryDirectory()
+        self.addCleanup(td.cleanup)
+        self.tmp = Path(td.name)
+
+    def service(self, **llm):
+        cfg = config.load("/nonexistent.toml")
+        cfg["paths"].update(state_db=str(self.tmp / "state.db"), log_dir=str(self.tmp / "nolog"))
+        cfg["llm"].update({"url": "http://127.0.0.1:9", "mmproj": "", **llm})
+        svc = posts.PostService(cfg)
+        self.addCleanup(svc.conn.close)
+        now = time.time()
+        svc.conn.execute("INSERT INTO candidates(id,login,status,preset,dir,peak_ratio,media_onset,created_at,ready_at) "
+                         "VALUES('c1','kaicenat','ready','short',?,4.0,?,?,?)", (str(self.tmp), now, now, now))
+        return svc
+
+    def images_sent(self, svc) -> list:
+        thumb = self.tmp / "thumb.jpg"
+        thumb.write_bytes(b"\xff\xd8\xff\xe0 not really a jpeg")
+        sent = []
+        svc.llm.chat_json = lambda _s, _u, _schema, images=None, **_k: sent.append(images) or self.ANSWER
+        svc.draft(svc.conn.execute("SELECT * FROM candidates WHERE id='c1'").fetchone(),
+                  dict(PromptTest.CLIP, thumb=str(thumb)), None)
+        return sent[0] or []
+
+    def test_thumbnail_follows_the_vision_switch_not_mmproj(self):
+        self.assertEqual(len(self.images_sent(self.service(vision=True))), 1)
+
+    def test_no_thumbnail_without_vision(self):
+        self.assertEqual(self.images_sent(self.service(vision=False)), [])
+
+    def at_in(self, svc, minutes: float) -> str:
+        return (datetime.now(svc.tz) + timedelta(minutes=minutes)).strftime("%H:%M")
+
+    def run_next(self, svc, busy: bool, deadline_in: float, existing=None) -> list:
+        svc.pcfg["slots"] = [self.at_in(svc, deadline_in)]
+        svc.pcfg["autopick_at"] = self.at_in(svc, deadline_in)
+        cand = svc.conn.execute("SELECT * FROM candidates WHERE id='c1'").fetchone()
+        drafted = []
+        with mock.patch.object(svc, "_next_job", return_value=(cand, existing, dict(PromptTest.CLIP))), \
+                mock.patch.object(svc, "draft", side_effect=lambda c, *_a: drafted.append(c["id"])), \
+                mock.patch.object(svc.llm, "busy", return_value=busy):
+            svc.draft_next()
+        return drafted
+
+    def test_new_draft_waits_while_busy_and_no_post_is_due_soon(self):
+        svc = self.service(defer_max_min=60)
+        self.assertEqual(self.run_next(svc, busy=True, deadline_in=180), [])
+        self.assertTrue(svc.waiting)
+        self.assertEqual(self.run_next(svc, busy=False, deadline_in=180), ["c1"])  # quiet again
+
+    def test_new_draft_goes_while_busy_when_a_post_is_due_soon(self):
+        self.assertEqual(self.run_next(self.service(defer_max_min=60), busy=True, deadline_in=30), ["c1"])
+
+    def test_review_site_requests_never_wait(self):
+        svc = self.service(defer_max_min=60)
+        svc.conn.execute("INSERT INTO posts(candidate_id,login,created_at,updated_at,status) "
+                         "VALUES('c1','kaicenat',1,1,'regen')")
+        regen = svc.conn.execute("SELECT * FROM posts WHERE candidate_id='c1'").fetchone()
+        self.assertEqual(self.run_next(svc, busy=True, deadline_in=180, existing=regen), ["c1"])
+
+    def test_server_away_keeps_the_clip_in_line(self):
+        from streamclips.llm import LLMUnavailable
+
+        svc = self.service()
+
+        def away(*_a, **_k):
+            raise LLMUnavailable("API key rejected by the shared server (HTTP 401). Check llm.api_key_file")
+
+        svc.llm.chat_json = away
+        svc.draft(svc.conn.execute("SELECT * FROM candidates WHERE id='c1'").fetchone(), dict(PromptTest.CLIP), None)
+        self.assertIsNone(svc.conn.execute("SELECT 1 FROM posts WHERE candidate_id='c1'").fetchone())  # drafted later
+        self.assertIn("API key rejected", db.meta_get(svc.conn, "posts_llm_error")["error"])
+        self.assertGreater(svc.backoff_until, time.time() + 200)
+
+    def test_a_switched_off_auto_pick_is_no_deadline(self):
+        svc = self.service(defer_max_min=60)
+        svc.pcfg["slots"] = [self.at_in(svc, 180)]
+        svc.pcfg["autopick_at"] = self.at_in(svc, 30)
+        self.assertLess(svc.minutes_to_deadline(), 60)
+        svc.pcfg["autopick"] = False
+        self.assertGreater(svc.minutes_to_deadline(), 170)
+
+    def test_a_bad_defer_max_min_falls_back_to_60(self):
+        svc = self.service(defer_max_min="soon")
+        self.assertEqual(self.run_next(svc, busy=True, deadline_in=180), [])
+        self.assertEqual(self.run_next(svc, busy=True, deadline_in=30), ["c1"])
+
+    def test_own_server_never_asks_if_busy(self):
+        svc = self.service(url="")
+        with mock.patch.object(svc.llm, "busy", side_effect=AssertionError("asked")):
+            self.assertFalse(svc.should_wait())
 
 
 class ServerCrashTest(unittest.TestCase):

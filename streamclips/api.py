@@ -17,7 +17,7 @@ import urllib.parse
 from datetime import datetime
 from pathlib import Path
 
-from . import (analytics, automation, autopost, control, db, editor, eligibility, eventlog, instagram, layout, notify, postdesk, posting_goal, posts, safety,
+from . import (analytics, automation, autopost, control, db, editor, eligibility, eventlog, instagram, layout, models, notify, postdesk, posting_goal, posts, safety,
                profiles, publish, scout, streamerdesk, taste, topclips, twitch, watch)
 
 log = logging.getLogger("clips.api")
@@ -1116,6 +1116,8 @@ def route(app, method: str, path: str, q: dict, body: dict | None = None) -> tup
             return 200, queue(app)
         if head == "settings" and not rest:
             return 200, settings_view(app)
+        if head == "models" and not rest:
+            return 200, models.view(app.conn(), app.cfg)
         if head == "streamers" and not rest:
             return 200, streamers(app)
         if head == "streamers" and len(rest) == 2 and rest[1] == "removal":
@@ -1160,6 +1162,8 @@ def route(app, method: str, path: str, q: dict, body: dict | None = None) -> tup
             return stats_read(app, rest[0], body)
         if head == "queue" and rest == ["done"]:
             return queue_done(app, body)
+        if head == "models" and not rest:
+            return models.handle(app.conn(), app.cfg, body, SOURCE)
         if head == "autopost" and not rest:
             return autopost_save(app, body)
         if head == "automation" and not rest:

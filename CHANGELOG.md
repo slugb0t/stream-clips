@@ -8,11 +8,15 @@ All notable changes to this project are listed here. The format follows [Keep a 
 
 - Checks on every pull request and push to `main`: the Python unit tests, and the review site's install, tests, typecheck and build. Dependabot keeps the workflow's actions up to date.
 - A check of our calls into MediaPipe and faster-whisper, run with the real packages on CPU when their pins or the code that uses them changes. It found that MediaPipe also needs `libgl1`, now listed with the other system packages.
-
+- Use a shared llama.cpp server: `[llm]` now takes an API key file, a fixed slot, sampling settings and a vision switch, and drafts wait while the server is busy unless a post is due soon. Each answer's speed goes to `llm.log` as one JSON line.
+- Several model servers instead of one: list them in clips.toml, add them on the Settings page or with `clips model`. Clips uses the first one that is running and can do the job, or only the one you choose. Work that needs images waits for a model that can see.
+- A switch between two models in Proxmox containers that share a GPU, on the Settings page and as `clips model switch`. It stops one before it starts the other. Clips never switches by itself.
 - A nudity check before an auto-picked clip goes out by itself: the caption model looks at two frames for every second of the finished clip. Frames that look suspicious get a second look, larger and one by one. If it finds nudity, is not sure or cannot check, the clip is held for you and the next best one is checked. It needs a caption model with vision; `[safety] enabled = false` turns it off. It lowers the risk but does not catch everything.
 
 ### Changed
 
+- When the model has no vision (`llm.vision = false`), captions are drafted without the thumbnail, layout checks keep the last layout, and screenshot reads ask for the numbers to be typed, instead of sending images the model cannot read.
+- With a shared server set, a server that is down, loading or slow to answer, or a rejected API key, keeps clips waiting for their drafts instead of marking them failed. A local llama-server is never started in its place.
 - Review site dependencies updated: Nuxt 4.7.1, Nuxt UI 4.13.3, VueUse 15.1.0, Lucide icons 1.2.168 and Vitest 5.1.2. TypeScript stays on 6 until vue-tsc supports 7.
 - Python packages updated: ctranslate2 4.9.4 and MediaPipe 1.5.0.
 - Review site patch updates: Vue 3.5.48, vue-tsc 3.4.3, and the Inter 5.3.2 and Montserrat 5.3.1 fonts.

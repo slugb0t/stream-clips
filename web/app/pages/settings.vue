@@ -71,6 +71,7 @@ const ELSEWHERE = [
           <UButton to="#connections" label="Connections" icon="i-lucide-plug" color="neutral" variant="soft" size="sm" />
           <UButton to="#automation" label="Automation" icon="i-lucide-workflow" color="neutral" variant="soft" size="sm" />
           <UButton to="#daily-goal" label="Posting" icon="i-lucide-calendar" color="neutral" variant="soft" size="sm" />
+          <UButton to="#model" label="Model" icon="i-lucide-brain" color="neutral" variant="soft" size="sm" />
           <UButton to="#caption-style" label="Caption style" icon="i-lucide-pen-line" color="neutral" variant="soft" size="sm" />
           <UButton to="#server" label="Server" icon="i-lucide-server" color="neutral" variant="soft" size="sm" />
         </nav>
@@ -99,6 +100,10 @@ const ELSEWHERE = [
         <SettingsSection id="daily-goal" title="Posting and schedule" icon="i-lucide-calendar" description="Set your daily target and decide when publishing can run.">
           <PostingGoalCard :value="data.goal" :automatic-on="data.autopost.on" @saved="onGoal" />
           <AutopostCard :value="data.autopost" @saved="onAutopost" />
+        </SettingsSection>
+
+        <SettingsSection id="model" title="Model" icon="i-lucide-brain" description="What writes the captions and looks at the clips.">
+          <ModelsCard />
         </SettingsSection>
 
         <!-- caption style -->
