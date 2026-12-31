@@ -18,6 +18,7 @@ Every answer's `timings` go to llm.log as one JSON line.
 
 from __future__ import annotations
 
+import ipaddress
 import json
 import logging
 import os
@@ -25,6 +26,7 @@ import socket
 import subprocess
 import time
 from pathlib import Path
+from urllib.parse import urlsplit
 
 log = logging.getLogger("clips.llm")
 
@@ -92,6 +94,19 @@ def mismatch(value, schema: dict, at: str = "answer") -> str:
     return ""
 
 
+def on_private_network(host: str) -> bool:
+    """Whether every address of the host is on a private network (or Tailscale's range).
+    Raises OSError when it has none."""
+    try:
+        found = {i[4][0].split("%")[0] for i in socket.getaddrinfo(host, None, proto=socket.IPPROTO_TCP)}
+    except UnicodeError as exc:
+        raise OSError("not a host name") from exc
+    shared = ipaddress.ip_network("100.64.0.0/10")
+    ips = [ipaddress.ip_address(a) for a in found]
+    return bool(ips) and all((ip.is_private and not ip.is_link_local and not ip.is_unspecified)
+                             or (ip.version == 4 and ip in shared) for ip in ips)
+
+
 class LocalLLM:
     def __init__(self, cfg: dict, log_path: str | Path | None = None):
         self.cfg = cfg
@@ -105,10 +120,11 @@ class LocalLLM:
     # -- settings ------------------------------------------------------------------
     @property
     def vision(self) -> bool:
-        """Whether requests may carry images. `llm.vision` when set, else on when `llm.mmproj` is set."""
+        """Whether requests may carry images. `llm.vision` when set. Unset: the own server can when
+        `llm.mmproj` is set, a shared one counts as text only (mmproj says nothing about it)."""
         v = self.cfg.get("vision")
         if v is None or v == "":
-            return bool(self.cfg.get("mmproj"))
+            return not self.external and bool(self.cfg.get("mmproj"))
         if isinstance(v, str):
             return v.strip().lower() in ("1", "true", "yes", "on")
         return bool(v)
@@ -129,9 +145,9 @@ class LocalLLM:
             try:
                 key = Path(path).read_text(encoding="utf-8").strip()
             except OSError as exc:
-                raise LLMUnavailable(f"cannot read llm.api_key_file {path} ({exc.__class__.__name__})") from None
+                raise LLMUnavailable(f"cannot read the file set in llm.api_key_file ({exc.__class__.__name__})") from None
             if not key:
-                raise LLMUnavailable(f"llm.api_key_file {path} is empty")
+                raise LLMUnavailable("the file set in llm.api_key_file is empty")
             self._key = key.splitlines()[0].strip()
         return {"Authorization": f"Bearer {self._key}"}
 
@@ -140,11 +156,25 @@ class LocalLLM:
         """The CA certificate to trust for an https server of your own, else the usual ones."""
         return (self.cfg.get("ca_file") or "").strip() or True
 
+    def _check_network(self) -> None:
+        """Before every request to a server added in the app (`private_only`): its name must still
+        lead to a private network, since DNS can change after it was added."""
+        if not self.cfg.get("private_only"):
+            return
+        try:
+            ok = on_private_network(urlsplit(self.base).hostname or "")
+        except OSError:
+            raise LLMUnavailable("no address found for the server") from None
+        if not ok:
+            raise LLMUnavailable("its address is not on your own network any more")
+
     def _get(self, path: str):
         import requests
 
+        self._check_network()
         try:
-            return requests.get(self.base + path, headers=self._headers(), timeout=5, verify=self._verify)
+            return requests.get(self.base + path, headers=self._headers(), timeout=5, verify=self._verify,
+                                allow_redirects=False)
         except (requests.RequestException, OSError) as exc:
             raise LLMUnavailable(f"not reachable ({exc.__class__.__name__})") from None
 
@@ -267,12 +297,10 @@ class LocalLLM:
         own server, or when /slots cannot be read: the request itself then shows what is wrong."""
         if not self.external:
             return False
-        import requests
-
         try:
-            r = requests.get(self.base + "/slots", headers=self._headers(), timeout=5, verify=self._verify)
+            r = self._get("/slots")
             slots = r.json() if r.status_code == 200 else None
-        except (requests.RequestException, ValueError, LLMUnavailable):
+        except (ValueError, LLMUnavailable):
             return False
         if not isinstance(slots, list) or not slots:
             return False
@@ -295,11 +323,11 @@ class LocalLLM:
 
     def _away(self, status: int, text: str) -> LLMUnavailable | None:
         """The error for an answer that means 'try again later' from a shared server, else None."""
-        if status == 401:
+        if status in (401, 403):
             self._key = None  # read the file again next time, in case the key was replaced
             if self.cfg.get("api_key_file"):
-                return LLMUnavailable("API key rejected by the shared server (HTTP 401). Check llm.api_key_file")
-            return LLMUnavailable("the shared server needs an API key (HTTP 401). Set llm.api_key_file")
+                return LLMUnavailable(f"API key rejected by the shared server (HTTP {status}). Check llm.api_key_file")
+            return LLMUnavailable(f"the shared server needs an API key (HTTP {status}). Set llm.api_key_file")
         if status == 503 and "loading" in text.lower():
             return LLMUnavailable("the shared server is still loading its model (HTTP 503)")
         if status in AWAY_STATUS:
@@ -337,11 +365,13 @@ class LocalLLM:
             body["id_slot"] = self.slot
         if self.external:
             body["model"] = self.cfg.get("model_name", "")
+        if self.external:
+            self._check_network()
         headers = self._headers()
         timeout = float(self.cfg["request_timeout_s"])
         try:
             r = requests.post(self.base + "/v1/chat/completions", json=body, headers=headers, timeout=timeout,
-                              verify=self._verify)
+                              verify=self._verify, allow_redirects=False)
         except requests.RequestException as exc:
             if self.external:  # server down, restarting or overloaded: wait, the clip is not at fault
                 if isinstance(exc, requests.Timeout):

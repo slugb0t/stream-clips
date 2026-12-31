@@ -105,7 +105,7 @@ port = 8090
 # api_key_file = "/etc/clips/secrets/llm_api_key"
 # model_name = "<model alias>"
 # slot = 1  # always this slot, so other users keep theirs (-1 = the server picks)
-# vision = true  # the server has the vision file (mmproj); false skips images
+# vision = true  # the server has the vision file (mmproj); unset or false skips images
 # top_p = 0.8  # sampling; unset = the server's default
 # top_k = 20
 # presence_penalty = 1.5

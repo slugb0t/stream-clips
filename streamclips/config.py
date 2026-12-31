@@ -321,15 +321,16 @@ DEFAULTS: dict[str, Any] = {
         # schema: it is asked for in the prompt and checked afterwards.
         "json_mode": "schema",
         # Model servers in order of preference ([[llm.servers]]: id, name, url, model_name, vision,
-        # api_key_file, ca_file, json_mode, slot, sampling, guest). The first one that answers and
-        # can do the job is used, or the one chosen on the Settings page. See models.py.
+        # api_key_file, ca_file, json_mode, slot, top_p, top_k, presence_penalty, guest). The first
+        # one that answers and can do the job is used, or the one chosen on the Settings page. See models.py.
         "servers": [],
         # Servers in Proxmox containers that share a GPU (their `guest` is the container's number):
         # lets the Settings page stop one and start the other. token_file holds
         # user@realm!name=secret of a token that may only start and stop those containers.
         "proxmox": {"url": "", "node": "", "token_file": "", "ca_file": ""},
         "slot": -1,  # pin every request to this server slot (llama.cpp id_slot); -1 = server picks
-        # Requests may carry images (thumbnail, webcam frames, screenshots); unset = on when mmproj is set.
+        # Requests may carry images (thumbnail, webcam frames, screenshots); unset = on when
+        # mmproj is set, off with a shared server.
         "vision": None,
         # Sampling sent with each request; unset = the server's own default.
         "top_p": None,

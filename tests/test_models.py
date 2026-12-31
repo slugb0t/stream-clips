@@ -118,6 +118,38 @@ class ModelsTest(unittest.TestCase):
         self.eyes.routes["/health"] = (200, {"status": "ok", "upstream": "up"}, 0)
         self.assertEqual(pool.clients["eyes"][1].away(), "")
 
+    def test_an_added_server_comes_before_the_built_in_one(self):
+        s = self.server()
+        models.add(self.conn, self.cfg, {"url": s.url, "name": "Box"}, "t")
+        pool = models.ModelPool(self.conn, self.cfg)
+        pool.chat_json("s", "u", SCHEMA)
+        self.assertEqual(len(self.asked(s)), 1)
+        s.routes["/health"] = (500, {}, 0)
+        pool.probes.clear()
+        self.assertFalse(pool.pick().external)  # away: the built-in one
+
+    def test_a_name_that_moved_to_a_public_address_gets_nothing(self):
+        s = self.server()
+        models.add(self.conn, self.cfg, {"url": s.url, "name": "Box", "key": "k"}, "t")
+        models.choose(self.conn, self.cfg, "box", "t")
+        pool, before = models.ModelPool(self.conn, self.cfg), len(s.seen)
+        moved = [(2, 1, 6, "", ("8.8.8.8", 0))]
+        with mock.patch("streamclips.llm.socket.getaddrinfo", return_value=moved), self.assertRaises(LLMUnavailable):
+            pool.chat_json("s", "u", SCHEMA)
+        self.assertEqual(len(s.seen), before)
+
+    def test_screenshot_reads_wait_for_the_model_that_can_see(self):
+        from streamclips import analytics
+        pool = self.two()
+        self.eyes.routes["/health"] = (500, {}, 0)
+        self.conn.execute("INSERT INTO stat_reads(status,created_at,path) VALUES('queued',?,'x.jpg')", (models.time.time(),))
+        self.assertEqual((pool.vision, pool.could_see), (False, True))
+        self.assertFalse(analytics.read_step(self.conn, self.cfg, pool, {}))
+        self.assertEqual(self.conn.execute("SELECT status FROM stat_reads").fetchone()[0], "queued")
+        models.choose(self.conn, self.cfg, "words", "t")  # only a text model: nothing to wait for
+        analytics.read_step(self.conn, self.cfg, pool, {})
+        self.assertEqual(self.conn.execute("SELECT status FROM stat_reads").fetchone()[0], "failed")
+
     def test_a_busy_server_is_waited_for(self):
         pool = self.two()
         self.eyes.routes["/v1/chat/completions"] = (429, {"error": "queue full"}, 0)
@@ -145,7 +177,7 @@ class ModelsTest(unittest.TestCase):
         self.assertEqual(code, 200, res)
         self.assertNotIn("k-secret", json.dumps(res) + "".join(str(tuple(r)) for r in self.conn.execute("SELECT * FROM meta"))
                          + "".join(str(tuple(r)) for r in self.conn.execute("SELECT * FROM events")))
-        self.assertEqual([x["id"] for x in res["models"]["servers"]], ["local", "my-box"])
+        self.assertEqual([x["id"] for x in res["models"]["servers"]], ["my-box", "local"])
         self.assertEqual(s.seen[0]["headers"]["Authorization"], "Bearer k-secret")
         models.choose(self.conn, self.cfg, "my-box", "test")
         pool = models.ModelPool(self.conn, self.cfg)
@@ -161,7 +193,7 @@ class ModelsTest(unittest.TestCase):
         s = self.server()
         ok = {"action": "add", "url": s.url}
         self.assertEqual(models.handle(self.conn, self.cfg, ok, "t")[0], 200)
-        for bad in (ok, {**ok, "url": "ftp://127.0.0.1"}, {**ok, "url": "http://u:p@127.0.0.1"}, {**ok, "url": "http://8.8.8.8"},
+        for bad in (ok, {**ok, "url": "http://[::1"}, {**ok, "url": "ftp://127.0.0.1"}, {**ok, "url": "http://u:p@127.0.0.1"}, {**ok, "url": "http://8.8.8.8"},
                     {**ok, "url": "http://169.254.169.254"}, {**ok, "url": "http://127.0.0.1:x"}, {**ok, "name": "auto"},
                     {**ok, "name": "x", "model": "m3"}, {**ok, "name": "x", "key": "a\nb"}, {**ok, "url": ""}):
             self.assertEqual(models.handle(self.conn, self.cfg, {"action": "add", **bad}, "t")[0], 400, bad)
@@ -173,6 +205,15 @@ class ModelsTest(unittest.TestCase):
         for body in ({"action": "remove", "id": "eyes"}, {"action": "remove", "id": "../x"}, {"action": "choose", "id": "no"},
                      {"action": "switch", "id": "no"}, {"action": "nope"}):
             self.assertEqual(models.handle(self.conn, self.cfg, body, "t")[0], 400, body)
+
+    def test_an_added_server_hidden_by_clips_toml_can_be_removed(self):
+        s = self.server()
+        models.add(self.conn, self.cfg, {"url": s.url, "name": "Eyes", "key": "k"}, "t")
+        self.two()
+        models.choose(self.conn, self.cfg, "eyes", "t")
+        models.remove(self.conn, self.cfg, "eyes", "t")
+        self.assertFalse((models.key_dir(self.cfg) / "eyes.key").exists())
+        self.assertEqual((db.meta_get(self.conn, models.ADDED), models.choice(self.conn, self.cfg)), ([], "eyes"))
 
     # -- the switch ------------------------------------------------------------------
     def switch(self, fake, target="words"):
@@ -196,13 +237,35 @@ class ModelsTest(unittest.TestCase):
         self.assertEqual(st["state"], "failed")
         self.assertNotIn(("start", 2), fake.calls)
 
+    def test_a_failed_switch_goes_back_to_what_ran(self):
+        self.two()
+        self.words.routes["/health"] = (500, {}, 0)
+        fake = FakePool(1)
+        with mock.patch.object(models.time, "time", side_effect=iter(range(0, 10**6, 20)).__next__):
+            st = self.switch(fake)
+        self.assertEqual((st["state"], fake.on), ("failed", {1}))
+        self.assertEqual([c for c in fake.calls if c[0] != "current"],
+                         [("shutdown", 1), ("start", 2), ("shutdown", 2), ("start", 1)])
+        self.assertIn("Started Eyes again", st["error"])
+
+    def test_a_replaced_switch_stops_touching_containers(self):
+        self.two()
+        fake = FakePool(1)
+        with mock.patch.object(models.Proxmox, "call", side_effect=fake.call):
+            old = models.begin_switch(self.conn, self.cfg, "words", "t")
+            db.meta_set(self.conn, models.SWITCH, {**old, "beat": 1})
+            new = models.begin_switch(self.conn, self.cfg, "eyes", "t")
+            self.assertEqual(models.run_switch(self.conn, self.cfg, dict(old), wait=lambda _s: None)["state"], "failed")
+        self.assertEqual([c for c in fake.calls if c[0] != "current"], [])
+        self.assertEqual(db.meta_get(self.conn, models.SWITCH)["run"], new["run"])
+
     def test_one_switch_at_a_time_and_a_cut_off_one_can_be_repeated(self):
         self.two()
         models.begin_switch(self.conn, self.cfg, "words", "t")
         with self.assertRaises(models.ModelError):
             models.begin_switch(self.conn, self.cfg, "eyes", "t")
         st = db.meta_get(self.conn, models.SWITCH)
-        db.meta_set(self.conn, models.SWITCH, {**st, "at": st["at"] - models.SWITCH_MAX_S - 1})
+        db.meta_set(self.conn, models.SWITCH, {**st, "beat": st["beat"] - models.SWITCH_QUIET_S - 1})
         self.assertEqual(models.switch_state(self.conn)["state"], "failed")
         models.begin_switch(self.conn, self.cfg, "eyes", "t")
 

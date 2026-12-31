@@ -3,8 +3,8 @@
 """The model servers clips may use, and which one a request goes to.
 
 Servers come from `[[llm.servers]]` in clips.toml, then the ones added on the Settings page or with
-`clips model add` (kept in the database, their keys in files). With none of them, clips uses its own
-llama-server (or `llm.url`) as before. The owner's choice is "auto" (the first server that answers
+`clips model add` (kept in the database, their keys in files). Without `[[llm.servers]]`, clips' own
+llama-server (or `llm.url`) is in the list too, the own one last since it can always be started. The owner's choice is "auto" (the first server that answers
 and can do the job, in list order) or one server.
 
 Servers that share one GPU can run in Proxmox containers of their own (`guest`). switch() stops
@@ -14,30 +14,33 @@ containers (`[llm.proxmox]`). Only the owner starts a switch, clips never does b
 
 from __future__ import annotations
 
-import ipaddress
 import logging
 import os
 import re
-import socket
 import threading
 import time
+import uuid
 from pathlib import Path
 from urllib.parse import urlsplit
 
 from . import db
-from .llm import LLMUnavailable, LocalLLM
+from .llm import LLMUnavailable, LocalLLM, on_private_network
 
 log = logging.getLogger("clips.models")
 
 ADDED, CHOICE, SWITCH = "llm_servers", "llm_choice", "llm_switch"  # rows in meta
 AUTO, OWN = "auto", "local"
 PROBE_S = 15.0  # how long an answer to "are you there?" is reused
-SWITCH_MAX_S = 420.0  # a switch older than this was cut off (service restart)
+SWITCH_QUIET_S = 120.0  # a switch without a sign of life for this long was cut off (service restart)
 ID = re.compile(r"[a-z0-9][a-z0-9-]{0,31}")
 
 
 class ModelError(ValueError):
     """A problem to show the owner as it is."""
+
+
+class SwitchReplaced(Exception):
+    """Another switch was booked after this one: leave the containers and its state alone."""
 
 
 # -- the list ------------------------------------------------------------------------------
@@ -50,13 +53,15 @@ def servers(conn, cfg) -> list[dict]:
             log.warning("llm.servers entry %d has no url, ignored", i + 1)
             continue
         out.append({**s, "id": str(s.get("id") or f"server-{i + 1}"), "source": "file"})
-    if not out:
-        out.append({"id": OWN, "source": "own", "model_name": llm.get("model_name", ""),
-                    "name": "Shared model server" if llm.get("url") else "Built-in server"})
+    own = [] if out else [{"id": OWN, "source": "own", "model_name": llm.get("model_name", ""),
+                           "name": "Shared model server" if llm.get("url") else "Built-in server"}]
+    if llm.get("url"):
+        out, own = own or out, []
     added = db.meta_get(conn, ADDED, [])
     for s in added if isinstance(added, list) else []:
         if isinstance(s, dict) and s.get("id") and s.get("url"):
             out.append({**s, "source": "added"})
+    out += own  # started on demand, so nothing after it would ever be used
     seen: set[str] = set()
     uniq = []
     for s in out:
@@ -81,7 +86,8 @@ def client_cfg(cfg, server: dict) -> dict:
     if server["source"] == "own":
         return base
     own = {k: v for k, v in server.items() if k not in ("id", "name", "source", "guest")}
-    return {**base, "api_key_file": "", "ca_file": "", "slot": -1, "vision": False, "json_mode": "schema", **own}
+    return {**base, "api_key_file": "", "ca_file": "", "slot": -1, "vision": False, "json_mode": "schema", **own,
+            "private_only": server["source"] == "added"}
 
 
 # -- which one -----------------------------------------------------------------------------
@@ -149,6 +155,11 @@ class ModelPool:
         return any(c.vision for c in (there or [c for _, c in listed]))
 
     @property
+    def could_see(self) -> bool:
+        """Whether a server that may be used can see images, there or not."""
+        return any(c.vision for _, c in self.candidates())
+
+    @property
     def external(self) -> bool:
         try:
             return self.pick().external
@@ -185,11 +196,12 @@ class ModelPool:
 
 # -- the owner's changes ---------------------------------------------------------------------
 def choose(conn, cfg, sid: str, by: str) -> str:
-    listed = {s["id"]: s["name"] for s in servers(conn, cfg)}
-    if sid != AUTO and sid not in listed:
-        raise ModelError("That model is not in the list.")
-    db.meta_set(conn, CHOICE, sid)
-    db.event(conn, "model_choice", detail={"by": by, "choice": sid})
+    with db.tx(conn):
+        listed = {s["id"]: s["name"] for s in servers(conn, cfg)}
+        if sid != AUTO and sid not in listed:
+            raise ModelError("That model is not in the list.")
+        db.meta_set(conn, CHOICE, sid)
+        db.event(conn, "model_choice", detail={"by": by, "choice": sid})
     return "Clips uses the first model that is running" if sid == AUTO else f"Clips only uses {listed[sid]} now"
 
 
@@ -198,15 +210,10 @@ def key_dir(cfg) -> Path:
 
 
 def _private(host: str) -> bool:
-    """Whether every address of the host is on a private network (or Tailscale's range)."""
     try:
-        found = {i[4][0].split("%")[0] for i in socket.getaddrinfo(host, None, proto=socket.IPPROTO_TCP)}
-    except (OSError, UnicodeError):
+        return on_private_network(host)
+    except OSError:
         raise ModelError(f"No address found for {host}.") from None
-    shared = ipaddress.ip_network("100.64.0.0/10")
-    ips = [ipaddress.ip_address(a) for a in found]
-    return bool(ips) and all((ip.is_private and not ip.is_link_local and not ip.is_unspecified)
-                             or (ip.version == 4 and ip in shared) for ip in ips)
 
 
 def add(conn, cfg, body: dict, by: str) -> str:
@@ -218,7 +225,7 @@ def add(conn, cfg, body: dict, by: str) -> str:
         parts = urlsplit(url)
         host, _port = parts.hostname, parts.port
     except ValueError:
-        host = None
+        parts = host = None
     if not host or parts.scheme not in ("http", "https") or parts.username or parts.query or parts.fragment:
         raise ModelError("Enter the server's address, like http://192.168.1.20:8080.")
     if not _private(host):
@@ -229,7 +236,7 @@ def add(conn, cfg, body: dict, by: str) -> str:
         raise ModelError("The API key has spaces or characters a key cannot have.")
     name = " ".join(str(body.get("name") or "").split())[:60]
     model = str(body.get("model") or "").strip()[:200]
-    probe = LocalLLM({**cfg["llm"], "url": url, "api_key_file": "", "ca_file": ""})
+    probe = LocalLLM({**cfg["llm"], "url": url, "api_key_file": "", "ca_file": "", "private_only": True})
     probe._key = key or None
     try:
         found = probe.models()
@@ -264,17 +271,19 @@ def add(conn, cfg, body: dict, by: str) -> str:
 
 def remove(conn, cfg, sid: str, by: str) -> str:
     with db.tx(conn):
-        hit = next((s for s in servers(conn, cfg) if s["id"] == sid), None)
+        added = db.meta_get(conn, ADDED, [])
+        # looked up here first: a server in clips.toml with the same id hides an added one
+        hit = next((s for s in (added if isinstance(added, list) else []) if s.get("id") == sid), None)
         if hit is None:
+            if any(s["id"] == sid for s in servers(conn, cfg)):
+                raise ModelError("This model is set in clips.toml. Remove it there.")
             raise ModelError("That model is not in the list.")
-        if hit["source"] != "added":
-            raise ModelError("This model is set in clips.toml. Remove it there.")
-        db.meta_set(conn, ADDED, [s for s in db.meta_get(conn, ADDED, []) if s.get("id") != sid])
-        if db.meta_get(conn, CHOICE, AUTO) == sid:
+        db.meta_set(conn, ADDED, [s for s in added if s.get("id") != sid])
+        if db.meta_get(conn, CHOICE, AUTO) == sid and not any(s["id"] == sid for s in servers(conn, cfg)):
             db.meta_set(conn, CHOICE, AUTO)
         db.event(conn, "model_removed", detail={"by": by, "id": sid})
-    if ID.fullmatch(sid):
-        (key_dir(cfg) / f"{sid}.key").unlink(missing_ok=True)
+        if ID.fullmatch(sid):  # before the commit, so a server added again keeps its new key
+            (key_dir(cfg) / f"{sid}.key").unlink(missing_ok=True)
     return f"{hit['name']} removed"
 
 
@@ -310,11 +319,11 @@ class Proxmox:
 
 
 def switch_state(conn) -> dict | None:
-    """The last switch: {target, state: running|done|failed, step, error, at}."""
+    """The last switch: {target, state: running|done|failed, step, error, at, beat, run}."""
     st = db.meta_get(conn, SWITCH)
     if not isinstance(st, dict):
         return None
-    if st.get("state") == "running" and time.time() - float(st.get("at") or 0) > SWITCH_MAX_S:
+    if st.get("state") == "running" and time.time() - float(st.get("beat") or st.get("at") or 0) > SWITCH_QUIET_S:
         return {**st, "state": "failed", "error": "The switch was cut off. Try again."}
     return st
 
@@ -330,7 +339,8 @@ def begin_switch(conn, cfg, sid: str, by: str) -> dict:
         now = switch_state(conn)
         if now and now["state"] == "running":
             raise ModelError("A switch is already running.")
-        st = {"target": sid, "name": target["name"], "state": "running", "step": "Starting", "at": time.time()}
+        st = {"target": sid, "name": target["name"], "state": "running", "step": "Starting", "at": time.time(),
+              "beat": time.time(), "run": uuid.uuid4().hex}
         db.meta_set(conn, SWITCH, st)
         db.event(conn, "model_switch", detail={"by": by, "to": sid})
     return st
@@ -338,14 +348,21 @@ def begin_switch(conn, cfg, sid: str, by: str) -> dict:
 
 def run_switch(conn, cfg, st: dict, wait=time.sleep) -> dict:
     """Stops the other containers, waits until they are off (that frees the GPU), then starts the
-    asked one and waits until its server answers."""
+    asked one and waits until its server answers. When that fails, it goes back to what ran before."""
     listed = [s for s in servers(conn, cfg) if s.get("source") == "file" and s.get("guest")]
     target = next(s for s in listed if s["id"] == st["target"])
     px = Proxmox(cfg)
+    stopped: list[dict] = []
+    started = False
 
-    def step(text):
-        st["step"] = text
-        db.meta_set(conn, SWITCH, st)
+    def save(**changes):
+        """Keeps the switch alive, and ends it here when another one has taken over."""
+        with db.tx(conn):
+            now = db.meta_get(conn, SWITCH)
+            if not isinstance(now, dict) or now.get("run") != st["run"]:
+                raise SwitchReplaced
+            st.update(changes, beat=time.time())
+            db.meta_set(conn, SWITCH, st)
 
     def until(check, seconds, error):
         end = time.time() + seconds
@@ -353,26 +370,55 @@ def run_switch(conn, cfg, st: dict, wait=time.sleep) -> dict:
             if time.time() > end:
                 raise ModelError(error)
             wait(2)
+            save()
+
+    def stop(s):
+        px.call("POST", s["guest"], "shutdown", {"timeout": 60, "forceStop": 1})
+        until(lambda: not px.running(s["guest"]), 100, f"{s['name']} did not stop")
+
+    def go_back() -> str:
+        """Starts what this switch stopped, once the target is off again. Returns what to tell."""
+        if not stopped:
+            return ""
+        names = " and ".join(s["name"] for s in stopped)
+        try:
+            save(step=f"Going back to {names}")
+            if started and px.running(target["guest"]):
+                stop(target)
+            again = [s for s in stopped if not px.running(s["guest"])]
+            for s in again:
+                save()
+                px.call("POST", s["guest"], "start")
+        except ModelError as exc:
+            return f" Going back to {names} failed too: {exc}."
+        return f" Started {' and '.join(s['name'] for s in again)} again." if again else ""
 
     try:
-        for s in listed:
-            if s["guest"] != target["guest"] and px.running(s["guest"]):
-                step(f"Stopping {s['name']}")
-                px.call("POST", s["guest"], "shutdown", {"timeout": 60, "forceStop": 1})
-                until(lambda s=s: not px.running(s["guest"]), 100, f"{s['name']} did not stop")
-        if not px.running(target["guest"]):
-            step(f"Starting {target['name']}")
-            px.call("POST", target["guest"], "start")
-        step(f"Loading {target['name']}")
-        client = LocalLLM(client_cfg(cfg, target))
-        until(lambda: not client.away(), 240, f"{target['name']} started but does not answer")
-        st.update(state="done", step="", took_s=round(time.time() - st["at"]))
-    except ModelError as exc:
-        st.update(state="failed", error=str(exc))
-    except Exception as exc:  # noqa: BLE001  the owner's page must not wait forever
-        log.exception("model switch failed")
-        st.update(state="failed", error=exc.__class__.__name__)
-    db.meta_set(conn, SWITCH, st)
+        try:
+            for s in listed:
+                if s["guest"] != target["guest"] and px.running(s["guest"]):
+                    save(step=f"Stopping {s['name']}")
+                    stopped.append(s)
+                    stop(s)
+            if not px.running(target["guest"]):
+                save(step=f"Starting {target['name']}")
+                started = True
+                px.call("POST", target["guest"], "start")
+            save(step=f"Loading {target['name']}")
+            client = LocalLLM(client_cfg(cfg, target))
+            until(lambda: not client.away(), 240, f"{target['name']} started but does not answer")
+            save(state="done", step="", took_s=round(time.time() - st["at"]))
+        except ModelError as exc:
+            back = go_back()
+            save(state="failed", error=f"{exc}.{back}" if back else str(exc))
+        except SwitchReplaced:
+            raise
+        except Exception as exc:  # noqa: BLE001  the owner's page must not wait forever
+            log.exception("model switch failed")
+            save(state="failed", error=f"{exc.__class__.__name__}.{go_back()}")
+    except SwitchReplaced:
+        log.warning("model switch to %s ended, another one took over", st["target"])
+        return {**st, "state": "failed", "error": "Another switch took over."}
     db.event(conn, "model_switch_done", detail={"to": st["target"], "state": st["state"], "error": st.get("error", "")})
     return st
 

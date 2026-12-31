@@ -175,6 +175,9 @@ class SharedServerTest(unittest.TestCase):
         self.assertIn("did not answer", str(ctx.exception))
 
     def test_rejected_key_gives_a_clear_error_and_the_file_is_read_again(self):
+        self.server.routes["/v1/chat/completions"] = (403, BAD_KEY, 0)
+        with self.assertRaisesRegex(LLMUnavailable, "API key rejected.*403"):
+            self.llm().chat_json("s", "u", {"type": "object"})
         self.server.routes["/v1/chat/completions"] = (401, BAD_KEY, 0)
         llm = self.llm()
         with self.assertRaises(LLMUnavailable) as ctx:
@@ -193,6 +196,7 @@ class SharedServerTest(unittest.TestCase):
         with self.assertRaises(LLMUnavailable) as ctx:
             self.llm().chat_json("s", "u", {"type": "object"})
         self.assertIn("api_key_file", str(ctx.exception))
+        self.assertNotIn(str(self.key_file), str(ctx.exception))  # shown on the Settings page
         self.assertEqual(self.server.chats(), [])
 
     def test_other_errors_fail_the_request_without_the_key(self):
@@ -270,6 +274,8 @@ class SettingsTest(unittest.TestCase):
         self.assertFalse(LocalLLM(dict(base, mmproj="")).vision)
         self.assertTrue(LocalLLM(dict(base, mmproj="", url="http://x", vision=True)).vision)  # shared server
         self.assertFalse(LocalLLM(dict(base, vision=False)).vision)
+        # unset with a shared server: the local mmproj path says nothing about it
+        self.assertFalse(LocalLLM(dict(base, mmproj="/m/mmproj.gguf", url="http://x")).vision)
 
 
 if __name__ == "__main__":

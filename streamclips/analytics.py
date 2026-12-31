@@ -784,6 +784,8 @@ def read_step(conn, cfg, llm, state: dict, now: float | None = None) -> bool:
         conn.execute("UPDATE stat_reads SET status='failed', done_at=?, error=? WHERE status='queued'", (now, msg))
         return False
     if not getattr(llm, "vision", True):
+        if getattr(llm, "could_see", False):  # a model with vision is only away: wait (READ_TIMEOUT_S)
+            return False
         conn.execute("UPDATE stat_reads SET status='failed', done_at=?, error=? WHERE status='queued'",
                      (now, "The caption model cannot see images (llm.vision is off). Type the numbers instead."))
         return False
