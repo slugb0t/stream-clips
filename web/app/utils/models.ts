@@ -31,7 +31,7 @@ export interface SwitchStep { label: string, state: 'done' | 'failed' | 'now' | 
 /** What a running switch has done, is doing and still has to do. */
 export function switchSteps(sw: NonNullable<Models['switch']>): SwitchStep[] {
   const stops = sw.stops?.length ? sw.stops.join(' and ') : ''
-  if (sw.stage === 'back') return [{ label: `${sw.name} did not start`, state: 'failed' }, { label: sw.step, state: 'now' }]
+  if (sw.stage === 'back') return [{ label: `${sw.name} did not get ready`, state: 'failed' }, { label: sw.step, state: 'now' }]
   const at = ['stop', 'start', 'load'].indexOf(sw.stage ?? 'stop')
   return [stops ? `Stop ${stops}` : 'Free the graphics card', `Start ${sw.name}`, 'Load the model']
     .map((label, i) => ({ label, state: i < at ? 'done' : i === at ? 'now' : 'next' }))

@@ -1,13 +1,14 @@
 """The model server list: order, the owner's choice, adding and removing, and the switch between
 containers that share a GPU (against fake servers and a fake Proxmox)."""
 
+import argparse
 import json
 import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
 
-from streamclips import config, db, models
+from streamclips import cli, config, db, models
 from streamclips.llm import LLMRequestFailed, LLMUnavailable
 from test_llm import HAVE_REQUESTS, FakeServer
 
@@ -264,7 +265,8 @@ class ModelsTest(unittest.TestCase):
         self.two()
         fake, begun = FakePool(1), []
         with mock.patch.object(models.Proxmox, "call", side_effect=fake.call), \
-                mock.patch.object(models, "switch_in_background", side_effect=lambda _cfg, st: begun.append(st)):
+                mock.patch.object(models, "switch_in_background", side_effect=lambda cfg, sid, by, pin=False: (
+                    begun.append(models.begin_switch(self.conn, cfg, sid, by, pin)), begun[-1])[1]):
             code, res = models.handle(self.conn, self.cfg, {"action": "use", "id": "eyes"}, "t")  # runs already
             self.assertEqual((code, res["models"]["choice"], begun), (200, "eyes", []))
             models.choose(self.conn, self.cfg, "auto", "t")
@@ -298,6 +300,53 @@ class ModelsTest(unittest.TestCase):
         db.meta_set(self.conn, models.SWITCH, {**st, "beat": st["beat"] - models.SWITCH_QUIET_S - 1})
         self.assertEqual(models.switch_state(self.conn)["state"], "failed")
         models.begin_switch(self.conn, self.cfg, "eyes", "t")
+
+    def test_a_cut_off_switch_leaves_the_earlier_choice(self):
+        self.two()
+        models.choose(self.conn, self.cfg, "eyes", "t")
+        st = models.begin_switch(self.conn, self.cfg, "words", "t")
+        self.assertEqual(models.choice(self.conn, self.cfg), "words")
+        db.meta_set(self.conn, models.SWITCH, {**st, "beat": 1})
+        self.assertEqual(models.choice(self.conn, self.cfg), "eyes")
+
+    def test_a_choice_made_during_a_switch_stays(self):
+        self.two()
+        for last in ("eyes", "words", "auto"):
+            for health, end in ((200, "done"), (500, "failed")):
+                self.words.routes["/health"] = (health, {}, 0)
+                models.choose(self.conn, self.cfg, "eyes", "t")
+                fake = FakePool(1)
+                with mock.patch.object(models.Proxmox, "call", side_effect=fake.call):
+                    st = models.begin_switch(self.conn, self.cfg, "words", "t")
+                    models.choose(self.conn, self.cfg, "auto", "t")
+                    models.choose(self.conn, self.cfg, last, "t")
+                    with mock.patch.object(models.time, "time", side_effect=iter(range(int(st["at"]), 10**11, 20)).__next__):
+                        st = models.run_switch(self.conn, self.cfg, st, wait=lambda _s: None)
+                self.assertEqual((st["state"], models.choice(self.conn, self.cfg)), (end, last))
+
+    def test_a_switch_that_cannot_run_is_not_left_running(self):
+        self.two()
+        with mock.patch.object(models.db, "connect", side_effect=OSError), self.assertRaises(OSError):
+            models.switch_in_background(self.cfg, "words", "t")
+        self.assertIsNone(models.switch_state(self.conn))
+        with mock.patch.object(models.threading.Thread, "start", side_effect=RuntimeError), self.assertRaises(models.ModelError):
+            models.switch_in_background(self.cfg, "words", "t", pin=True)
+        self.assertEqual((models.switch_state(self.conn)["state"], models.choice(self.conn, self.cfg)), ("failed", "auto"))
+
+    def test_a_switch_in_the_background_ends_with_its_choice(self):
+        self.two()
+        with mock.patch.object(models.Proxmox, "call", side_effect=FakePool(2).call):
+            models.switch_in_background(self.cfg, "words", "t", pin=True)
+            for t in [t for t in models.threading.enumerate() if t.name == "model-switch"]:
+                t.join(20)
+        self.assertEqual((models.switch_state(self.conn)["state"], db.meta_get(self.conn, models.CHOICE)), ("done", "words"))
+
+    def test_use_on_the_command_line_works_while_proxmox_is_away(self):
+        self.two()
+        with mock.patch.object(models.Proxmox, "call", side_effect=models.ModelError("Proxmox is not reachable")), \
+                mock.patch.object(cli.db, "connect", return_value=self.conn):
+            self.assertEqual(cli.cmd_model(self.cfg, argparse.Namespace(model_cmd="use", id="words")), 0)
+        self.assertEqual(models.choice(self.conn, self.cfg), "words")
 
     def test_the_view_tells_off_from_away_and_shows_no_secret_paths(self):
         self.two()

@@ -273,8 +273,11 @@ def cmd_model(cfg, args) -> int:
     try:
         if args.model_cmd == "use":
             print(models.choose(conn, cfg, args.id or models.AUTO, "cli"))
-            if models.is_off(conn, cfg, args.id):
-                print(f"It is off, so clips waits. Start it with: clips model switch {args.id}")
+            try:
+                if models.is_off(conn, cfg, args.id):
+                    print(f"It is off, so clips waits. Start it with: clips model switch {args.id}")
+            except models.ModelError as exc:  # the choice is saved, only the hint is missing
+                print(f"Could not check whether it is on: {exc}")
         elif args.model_cmd == "add":
             key = (getpass.getpass("API key: ") if sys.stdin.isatty() else sys.stdin.readline()) if args.key else ""
             print(models.add(conn, cfg, {"url": args.url, "name": args.name, "model": args.model, "vision": args.vision,

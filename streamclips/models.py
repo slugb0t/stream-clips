@@ -75,8 +75,12 @@ def servers(conn, cfg) -> list[dict]:
 
 
 def choice(conn, cfg) -> str:
-    """"auto" or the id of a server that still exists."""
-    c = db.meta_get(conn, CHOICE, AUTO)
+    """"auto" or the id of a server that still exists. While a switch that takes the choice along
+    runs, that is its target. The stored choice only changes once the switch is done, so a failed or
+    cut off one leaves the earlier choice as it was."""
+    st = switch_state(conn)
+    moving = st and st["state"] == "running" and st.get("takes")
+    c = st["target"] if moving else db.meta_get(conn, CHOICE, AUTO)
     return c if any(s["id"] == c for s in servers(conn, cfg)) else AUTO
 
 
@@ -201,6 +205,9 @@ def choose(conn, cfg, sid: str, by: str) -> str:
         if sid != AUTO and sid not in listed:
             raise ModelError("That model is not in the list.")
         db.meta_set(conn, CHOICE, sid)
+        st = db.meta_get(conn, SWITCH)
+        if isinstance(st, dict) and st.get("takes"):  # a later choice counts, also when a switch still runs
+            db.meta_set(conn, SWITCH, {**st, "takes": False})
         db.event(conn, "model_choice", detail={"by": by, "choice": sid})
     return "Clips uses the first model that is running" if sid == AUTO else f"Clips only uses {listed[sid]} now"
 
@@ -327,7 +334,7 @@ def is_off(conn, cfg, sid: str) -> bool:
 
 def switch_state(conn) -> dict | None:
     """The last switch: {target, name, stops, state: running|done|failed, stage: stop|start|load|back,
-    step, error, at, stage_at, beat, run, before, took_s, usual_s}."""
+    step, error, at, stage_at, beat, run, takes, took_s, usual_s}. `takes`: the choice moves along."""
     st = db.meta_get(conn, SWITCH)
     if not isinstance(st, dict):
         return None
@@ -349,13 +356,11 @@ def begin_switch(conn, cfg, sid: str, by: str, pin: bool = False) -> dict:
         if now and now["state"] == "running":
             raise ModelError("A switch is already running.")
         t, usual = time.time(), db.meta_get(conn, SWITCH_TOOK, {})
-        before = choice(conn, cfg)
         st = {"target": sid, "name": target["name"], "stops": [], "state": "running", "stage": "stop", "step": "Starting",
-              "at": t, "stage_at": t, "beat": t, "run": uuid.uuid4().hex, "before": before,
+              "at": t, "stage_at": t, "beat": t, "run": uuid.uuid4().hex,
+              "takes": pin or choice(conn, cfg) != AUTO,  # else clips keeps waiting for a model that was just stopped
               "usual_s": usual.get(sid) if isinstance(usual, dict) else None}
         db.meta_set(conn, SWITCH, st)
-        if pin or before != AUTO:  # clips must not keep waiting for a model that was just stopped
-            db.meta_set(conn, CHOICE, sid)
         db.event(conn, "model_switch", detail={"by": by, "to": sid})
     return st
 
@@ -375,8 +380,10 @@ def run_switch(conn, cfg, st: dict, wait=time.sleep) -> dict:
             now = db.meta_get(conn, SWITCH)
             if not isinstance(now, dict) or now.get("run") != st["run"]:
                 raise SwitchReplaced
-            st.update(changes, beat=time.time())
+            st.update(changes, beat=time.time(), takes=now.get("takes", False))
             db.meta_set(conn, SWITCH, st)
+            if st["state"] == "done" and st["takes"]:
+                db.meta_set(conn, CHOICE, st["target"])
 
     def until(check, seconds, error):
         end = time.time() + seconds
@@ -407,13 +414,6 @@ def run_switch(conn, cfg, st: dict, wait=time.sleep) -> dict:
             return f" Going back to {names} failed too: {exc}."
         return f" Started {' and '.join(s['name'] for s in again)} again." if again else ""
 
-    def failed(text: str) -> None:
-        """Ends the switch and gives back the choice it took, unless the owner changed it since."""
-        with db.tx(conn):
-            if db.meta_get(conn, CHOICE, AUTO) == target["id"]:
-                db.meta_set(conn, CHOICE, st.get("before") or AUTO)
-        save(state="failed", error=text)
-
     try:
         try:
             on = [s for s in listed if s["guest"] != target["guest"] and px.running(s["guest"])]
@@ -435,12 +435,12 @@ def run_switch(conn, cfg, st: dict, wait=time.sleep) -> dict:
                 db.meta_set(conn, SWITCH_TOOK, {**(usual if isinstance(usual, dict) else {}), target["id"]: st["took_s"]})
         except ModelError as exc:
             back = go_back()
-            failed(f"{exc}.{back}" if back else str(exc))
+            save(state="failed", error=f"{exc}.{back}" if back else str(exc))
         except SwitchReplaced:
             raise
         except Exception as exc:  # noqa: BLE001  the owner's page must not wait forever
             log.exception("model switch failed")
-            failed(f"{exc.__class__.__name__}.{go_back()}")
+            save(state="failed", error=f"{exc.__class__.__name__}.{go_back()}")
     except SwitchReplaced:
         log.warning("model switch to %s ended, another one took over", st["target"])
         return {**st, "state": "failed", "error": "Another switch took over."}
@@ -448,15 +448,28 @@ def run_switch(conn, cfg, st: dict, wait=time.sleep) -> dict:
     return st
 
 
-def switch_in_background(cfg, st: dict) -> None:
+def switch_in_background(cfg, sid: str, by: str, pin: bool = False) -> dict:
+    """Books a switch and runs it in a thread. The database is opened first: a switch that could not
+    run must not be booked."""
+    conn = db.connect(cfg["paths"]["state_db"])
+
     def work():
-        conn = db.connect(cfg["paths"]["state_db"])
         try:
-            run_switch(conn, cfg, st)
+            run_switch(conn, cfg, dict(st))
         finally:
             conn.close()
 
-    threading.Thread(target=work, name="model-switch", daemon=True).start()
+    try:
+        st = begin_switch(conn, cfg, sid, by, pin)
+        try:
+            threading.Thread(target=work, name="model-switch", daemon=True).start()
+        except RuntimeError as exc:
+            db.meta_set(conn, SWITCH, {**st, "state": "failed", "error": "The switch could not start. Try again."})
+            raise ModelError("The switch could not start. Try again.") from exc
+    except BaseException:
+        conn.close()
+        raise
+    return st
 
 
 # -- for the Settings page and `clips model` ---------------------------------------------------
@@ -491,7 +504,7 @@ def view(conn, cfg) -> dict:
         rows = list(pool.map(one, listed))
     using = next((r for r in rows if r["state"] == "ready" and chosen in (AUTO, r["id"])), None)
     return {"choice": chosen, "servers": rows, "using": using["id"] if using else None,
-            "switch": {k: v for k, v in st.items() if k not in ("run", "beat")} | {"now": time.time()} if st else None}
+            "switch": {k: v for k, v in st.items() if k not in ("run", "beat", "takes")} | {"now": time.time()} if st else None}
 
 
 def handle(conn, cfg, body: dict, by: str) -> tuple[int, dict]:
@@ -501,8 +514,7 @@ def handle(conn, cfg, body: dict, by: str) -> tuple[int, dict]:
             msg = choose(conn, cfg, sid, by)
         elif action == "use":  # the Settings page: only this model, and start it when it is off
             if is_off(conn, cfg, sid):
-                st = begin_switch(conn, cfg, sid, by, pin=True)
-                switch_in_background(cfg, dict(st))
+                st = switch_in_background(cfg, sid, by, pin=True)
                 msg = f"Switching to {st['name']}"
             else:
                 msg = choose(conn, cfg, sid, by)
@@ -511,8 +523,7 @@ def handle(conn, cfg, body: dict, by: str) -> tuple[int, dict]:
         elif action == "remove":
             msg = remove(conn, cfg, sid, by)
         elif action == "switch":
-            st = begin_switch(conn, cfg, sid, by)
-            switch_in_background(cfg, dict(st))
+            st = switch_in_background(cfg, sid, by)
             msg = f"Switching to {st['name']}"
         else:
             return 400, {"ok": False, "message": "unknown action"}
