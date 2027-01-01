@@ -2,9 +2,9 @@
 # System packages (Debian 13): python3 3.13, ffmpeg 7.1.5 (h264_nvenc, libass), sqlite3, fonts-noto-core,
 # libegl1, libgles2 and libgl1 (MediaPipe loads them even for CPU inference; ffmpeg already brings libgl1).
 # NVIDIA user-space libraries must match the host driver version (container) or come with the driver (bare metal).
-streamlink==8.6.3
+streamlink==8.7.0
 faster-whisper==1.2.1
-ctranslate2==4.9.4
+ctranslate2==4.9.5
 nvidia-cublas-cu12==12.9.3.13
 websockets==17.4
 nvidia-ml-py==13.615.71
